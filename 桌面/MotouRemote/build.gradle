@@ -1,0 +1,17 @@
+// 根构建脚本 —— 使用已缓存的 AGP 7.4.2 + Gradle 7.5，避免联网下载
+buildscript {
+    repositories {
+        google()
+        mavenCentral()
+    }
+    dependencies {
+        classpath 'com.android.tools.build:gradle:7.4.2'
+    }
+}
+
+allprojects {
+    repositories {
+        google()
+        mavenCentral()
+    }
+}

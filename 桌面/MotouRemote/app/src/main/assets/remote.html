@@ -1,0 +1,319 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#000000">
+<title>魔投遥控器</title>
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { height: 100%; background: #000; }
+  body {
+    margin: 0; height: 100vh; height: 100dvh; width: 100vw; overflow: hidden;
+    background-color: #000;
+    background-image: linear-gradient(180deg, #000 0%, #000 max(calc(env(safe-area-inset-top) + 50px), 132px), #14141a 30%, #1e1e26 60%, #16161c 100%);
+    background-attachment: fixed;
+    font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+    color: #e8e8f0; user-select: none; -webkit-user-select: none;
+    touch-action: manipulation;
+  }
+  .remote {
+    height: 100%; width: 100%;
+    display: flex; flex-direction: column; align-items: center;
+    justify-content: space-between;
+    padding: max(env(safe-area-inset-top), 10px) 4vw max(env(safe-area-inset-bottom), 18px);
+  }
+
+  .ic, .ic-fill { width: 1em; height: 1em; display: block; }
+  .ic { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  .ic-fill { fill: currentColor; stroke: none; }
+
+  /* 顶排：主页(左) / 开关机(右) */
+  .topbar {
+    display: flex; justify-content: space-between; align-items: center;
+    width: 100%; max-width: 440px;
+  }
+  .topbtn {
+    width: clamp(52px, 14vw, 74px); height: clamp(52px, 14vw, 74px);
+    border-radius: 50%; border: none; cursor: pointer;
+    display: flex; align-items: center; justify-content: center;
+    font-size: clamp(22px, 6vw, 30px);
+    box-shadow: 0 4px 10px rgba(0,0,0,.45), inset 0 1px 2px rgba(255,255,255,.10);
+    transition: transform .1s;
+  }
+  .topbtn.active { transform: scale(.9); }
+  .home { background: linear-gradient(160deg, #40404b, #2a2a32); color: #dcdce8; }
+  .pwr  { background: linear-gradient(160deg, #40404b, #2a2a32); color: #dcdce8; }
+  .pwr:active { background: radial-gradient(circle at 50% 38%, #ff8a8a, #c0392b); color: #fff; }
+  .recon { background: linear-gradient(160deg, #40404b, #2a2a32); color: #dcdce8; }
+  .recon.spin .ic { animation: spin .7s linear infinite; }
+  .recon.ok-flash  { background: radial-gradient(circle at 50% 38%, #47c26b, #2a9c4e); color: #fff; }
+  .recon.err-flash { background: radial-gradient(circle at 50% 38%, #ff6b6b, #c0392b); color: #fff; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  /* 圆形方向盘：overflow:hidden 让方向键按下高亮被裁成扇形，与圆环形状一致 */
+  .dpad {
+    position: relative; overflow: hidden; flex-shrink: 0;
+    width: min(78vw, 46vh); height: min(78vw, 46vh);
+    border-radius: 50%;
+    background: radial-gradient(circle at 50% 40%, #3d3d47, #1e1e26 75%);
+    box-shadow: inset 0 2px 6px rgba(255,255,255,.08),
+                inset 0 -4px 12px rgba(0,0,0,.55),
+                0 8px 22px rgba(0,0,0,.5);
+  }
+  .dir {
+    position: absolute; inset: 0; width: 100%; height: 100%;
+    border: none; background: transparent; cursor: pointer;
+    color: #c9ccdd; font-size: clamp(32px, 11vw, 58px); display: flex;
+    transition: background .12s;
+  }
+  .up    { clip-path: polygon(50% 50%, 0 0, 100% 0);       align-items: flex-start; justify-content: center;     padding-top: 8%; }
+  .down  { clip-path: polygon(50% 50%, 100% 100%, 0 100%); align-items: flex-end;   justify-content: center;     padding-bottom: 8%; }
+  .left  { clip-path: polygon(50% 50%, 0 100%, 0 0);       align-items: center;     justify-content: flex-start; padding-left: 8%; }
+  .right { clip-path: polygon(50% 50%, 100% 0, 100% 100%); align-items: center;     justify-content: flex-end;   padding-right: 8%; }
+  .dir:hover  { background: rgba(255,255,255,.05); }
+  .dir.active { background: rgba(90,139,255,.40); }
+
+  .ok {
+    position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+    width: 44%; height: 44%; border-radius: 50%; border: none; cursor: pointer;
+    background: radial-gradient(circle at 50% 38%, #5a8bff, #274fce);
+    color: #fff; font-size: clamp(22px, 6.5vw, 34px); font-weight: 700; letter-spacing: 1px;
+    box-shadow: 0 5px 14px rgba(0,0,0,.55), inset 0 2px 3px rgba(255,255,255,.35);
+    transition: transform .1s; z-index: 2;
+  }
+  .ok.active { transform: translate(-50%, -50%) scale(.93); }
+
+  /* 音量：居中竖向大圆角矩形，+ 在上 - 在下 */
+  .volpill {
+    display: flex; flex-direction: column; align-items: stretch; overflow: hidden;
+    flex: 0 0 auto;
+    width: clamp(58px, 15vw, 84px); height: clamp(190px, 44vw, 270px);
+    border-radius: 999px;
+    background: linear-gradient(160deg, #40404b, #2a2a32);
+    box-shadow: 0 5px 14px rgba(0,0,0,.5), inset 0 1px 2px rgba(255,255,255,.10);
+  }
+  .volbtn {
+    flex: 1; border: none; background: transparent; cursor: pointer;
+    color: #dcdce8; font-size: clamp(24px, 7vw, 34px);
+    display: flex; align-items: center; justify-content: center;
+    transition: background .12s;
+  }
+  .volbtn:first-child { border-bottom: 1px solid rgba(255,255,255,.08); }
+  .volbtn.active { background: rgba(90,139,255,.38); }
+
+  /* 最下两排功能键：第一排 返回/菜单，第二排 YouTube/模式 */
+  .funcs {
+    display: flex; flex-direction: column;
+    gap: clamp(10px, 3vw, 18px); width: 100%; max-width: 460px;
+  }
+  .func {
+    display: flex; justify-content: center; align-items: stretch;
+    gap: clamp(12px, 4vw, 24px); width: 100%;
+  }
+  .fbtn {
+    flex: 1; min-height: clamp(50px, 12vw, 66px);
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
+    border: none; border-radius: 16px; cursor: pointer;
+    background: linear-gradient(160deg, #40404b, #2a2a32);
+    color: #e8e8f0; font-size: clamp(13px, 3.6vw, 16px); font-weight: 600;
+    box-shadow: 0 4px 10px rgba(0,0,0,.4), inset 0 1px 2px rgba(255,255,255,.08);
+    transition: transform .1s;
+  }
+  .fbtn .ic { font-size: clamp(20px, 5.5vw, 26px); }
+  .fbtn small { font-size: clamp(11px, 3.2vw, 14px); color: #9a9db0; font-weight: 600; }
+  .fbtn.active { transform: scale(.95); }
+  .funcs .func:first-child .fbtn { min-height: clamp(64px, 16vw, 88px); }
+
+  .kbtoggle { background: linear-gradient(160deg, #3a4a80, #2a3560); color: #dcdce8; font-size: clamp(20px, 5.5vw, 28px); }
+  /* 键盘模式开启时，顶栏键盘按钮亮蓝高亮(激活态) */
+  .remote.kbmode .kbtoggle { background: radial-gradient(circle at 50% 38%, #5a8bff, #274fce); color: #fff; box-shadow: 0 4px 10px rgba(0,0,0,.45), inset 0 1px 2px rgba(255,255,255,.20), 0 0 0 2px rgba(90,139,255,.55); }
+
+  /* 键盘与功能键二选一：grid 同格堆叠，容器高恒为两者较大值，方向盘不随模式移动 */
+  .swap { display: grid; width: 100%; max-width: 460px; }
+  .swap > * { grid-area: 1 / 1; align-self: end; }
+  .kb { display: flex; flex-direction: column; gap: clamp(6px,1.6vw,10px); visibility: hidden; }
+  .remote.kbmode .funcs { visibility: hidden; }
+  .remote.kbmode .kb { visibility: visible; }
+  .kb-row { display: flex; justify-content: center; gap: clamp(5px,1.4vw,9px); }
+  .kb-key {
+    flex: 1; max-width: 62px; min-height: clamp(44px,11.5vw,60px);
+    border: none; border-radius: 10px; cursor: pointer;
+    background: linear-gradient(160deg, #40404b, #2a2a32);
+    color: #e8e8f0; font-size: clamp(16px,4.8vw,21px); font-weight: 600;
+    display: flex; align-items: center; justify-content: center;
+    box-shadow: 0 3px 7px rgba(0,0,0,.4), inset 0 1px 2px rgba(255,255,255,.08);
+    transition: transform .08s, background .1s;
+  }
+  .kb-key.active { transform: scale(.9); background: rgba(90,139,255,.5); }
+  .kb-key.wide { flex: 1.6; max-width: 110px; font-size: clamp(13px,3.6vw,16px); color: #c7cad8; }
+  .kb-key.close { background: linear-gradient(160deg, #c0392b, #8e2b22); color: #fff; }
+
+  .haptic-hack {
+    position: absolute; opacity: 0; pointer-events: none;
+    width: 1px; height: 1px; overflow: hidden; left: -9999px;
+  }
+</style>
+</head>
+<body>
+  <label id="haptic" class="haptic-hack" aria-hidden="true"><input type="checkbox" switch></label>
+
+  <div class="remote">
+    <div class="topbar">
+      <button class="topbtn home" title="魔投桌面" onclick="goHome(this)">
+        <svg viewBox="0 0 24 24" class="ic"><polyline points="4 11.5 12 4.5 20 11.5"/><polyline points="6.5 10 6.5 19 17.5 19 17.5 10"/></svg>
+      </button>
+      <button class="topbtn kbtoggle" title="键盘" onclick="toggleKb()">
+        <svg viewBox="0 0 24 24" class="ic"><rect x="2.5" y="6.5" width="19" height="11" rx="2"/><line x1="6" y1="10" x2="18" y2="10"/><line x1="6" y1="13" x2="18" y2="13"/><line x1="9" y1="15.4" x2="15" y2="15.4"/></svg>
+      </button>
+      <button class="topbtn pwr" title="重启设备" onclick="doReboot(this)">
+        <svg viewBox="0 0 24 24" class="ic"><path d="M21 12a9 9 0 1 1-3-6.7"/><polyline points="21 3 21 8 16 8"/></svg>
+      </button>
+    </div>
+
+    <div class="dpad">
+      <button class="dir up"    title="上" onclick="press('UP', this)"><svg viewBox="0 0 24 24" class="ic-fill"><polygon points="12,7.5 16.5,15 7.5,15"/></svg></button>
+      <button class="dir right" title="右" onclick="press('RIGHT', this)"><svg viewBox="0 0 24 24" class="ic-fill"><polygon points="16.5,12 9,7.5 9,16.5"/></svg></button>
+      <button class="dir down"  title="下" onclick="press('DOWN', this)"><svg viewBox="0 0 24 24" class="ic-fill"><polygon points="12,16.5 7.5,9 16.5,9"/></svg></button>
+      <button class="dir left"  title="左" onclick="press('LEFT', this)"><svg viewBox="0 0 24 24" class="ic-fill"><polygon points="7.5,12 15,7.5 15,16.5"/></svg></button>
+      <button class="ok" title="确认" onclick="press('OK', this)">OK</button>
+    </div>
+
+    <div class="swap">
+    <div class="funcs">
+      <div class="func midrow">
+        <button class="fbtn tall" title="返回" onclick="press('BACK', this)">
+          <svg viewBox="0 0 24 24" class="ic"><line x1="20" y1="12" x2="6" y2="12"/><polyline points="12 6 6 12 12 18"/></svg>
+          <small>返回</small>
+        </button>
+        <div class="volpill">
+          <button class="volbtn" title="音量+" onclick="press('VOLUP', this)">
+            <svg viewBox="0 0 24 24" class="ic"><line x1="12" y1="6" x2="12" y2="18"/><line x1="6" y1="12" x2="18" y2="12"/></svg>
+          </button>
+          <button class="volbtn" title="音量-" onclick="press('VOLDOWN', this)">
+            <svg viewBox="0 0 24 24" class="ic"><line x1="6" y1="12" x2="18" y2="12"/></svg>
+          </button>
+        </div>
+        <button class="fbtn tall" title="菜单" onclick="press('MENU', this)">
+          <svg viewBox="0 0 24 24" class="ic"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="17" x2="20" y2="17"/></svg>
+          <small>菜单</small>
+        </button>
+      </div>
+      <div class="func">
+        <button class="fbtn" onclick="launchApp('smarttube', this)"><small>YouTube</small></button>
+        <button class="fbtn" id="biliBtn" onclick="launchApp('bilibili', this)"><small>bilibili</small></button>
+      </div>
+      <div class="func">
+        <button class="fbtn wide" onclick="location.href='/tools'"><small>⚙ 管理员模式</small></button>
+      </div>
+    </div>
+    <div class="kb" id="kb"></div>
+    </div>
+  </div>
+
+<script>
+  function haptic() {
+    try { if (navigator.vibrate) navigator.vibrate(12); } catch (e) {}
+    try { var l = document.getElementById('haptic'); if (l) l.click(); } catch (e) {}
+  }
+  function flash(el) {
+    if (el) { el.classList.add('active'); setTimeout(() => el.classList.remove('active'), 140); }
+  }
+
+  async function press(name, el) {
+    haptic(); flash(el);
+    try { await fetch('/key?name=' + encodeURIComponent(name)); } catch (e) {}
+  }
+  async function launchApp(name, el) {
+    haptic(); flash(el);
+    try { await fetch('/app?name=' + encodeURIComponent(name)); } catch (e) {}
+  }
+  // 魔投桌面：直接拉起本机 LauncherActivity（homeshell 占用了默认 HOME，故不发 HOME 键）
+  async function goHome(el) {
+    haptic(); flash(el);
+    try { await fetch('/home'); } catch (e) {}
+  }
+  // 重启设备：走系统权限的 SOAP privateReboot（app uid 无 REBOOT 权限）
+  async function doReboot(el) {
+    haptic(); flash(el);
+    if (!confirm('确定重启设备？电视将断开并重新启动。')) return;
+    try { await fetch('/reboot'); } catch (e) {}
+  }
+  async function toggleMode(el) {
+    haptic(); flash(el);
+    try {
+      const r = await fetch('/mode');
+      const j = await r.json();
+      if (j.label) el.textContent = j.label;
+    } catch (e) {}
+  }
+
+  // ===== 屏幕键盘：点字母 -> 发对应 keycode(SOAP) 注入电视聚焦输入框 =====
+  const PUNCT = { '.':56, ',':55, '/':76, '@':77, '-':69, '=':70, '+':81, '#':18, '*':17, ';':74, "'":75, ' ':62 };
+  function codeForChar(ch) {
+    if (ch >= 'a' && ch <= 'z') return 29 + (ch.charCodeAt(0) - 97);
+    if (ch >= '0' && ch <= '9') return 7 + (ch.charCodeAt(0) - 48);
+    if (ch in PUNCT) return PUNCT[ch];
+    return null;
+  }
+  async function sendCode(code, el) {
+    if (code == null) return;
+    haptic(); flash(el);
+    try { await fetch('/code?n=' + code); } catch (e) {}
+  }
+  function toggleKb() {
+    document.querySelector('.remote').classList.toggle('kbmode');
+  }
+  (function buildKb() {
+    const rows = ['1234567890', 'qwertyuiop', 'asdfghjkl', 'zxcvbnm', '.,/@-=+#*;'];
+    const kb = document.getElementById('kb');
+    rows.forEach(r => {
+      const rowEl = document.createElement('div');
+      rowEl.className = 'kb-row';
+      for (const ch of r) {
+        const b = document.createElement('button');
+        b.className = 'kb-key'; b.textContent = ch;
+        b.onclick = () => sendCode(codeForChar(ch), b);
+        rowEl.appendChild(b);
+      }
+      kb.appendChild(rowEl);
+    });
+    const fr = document.createElement('div');
+    fr.className = 'kb-row';
+    [['删除', 67, 'wide'], ['空格', 62, 'wide'], ['回车', 66, 'wide']]
+      .forEach(([t, c, cls]) => {
+        const b = document.createElement('button');
+        b.className = 'kb-key ' + cls; b.textContent = t;
+        b.onclick = (c === null) ? () => toggleKb() : () => sendCode(c, b);
+        fr.appendChild(b);
+      });
+    kb.appendChild(fr);
+  })();
+
+  const KEYMAP = {
+    ArrowUp: 'UP', ArrowDown: 'DOWN', ArrowLeft: 'LEFT', ArrowRight: 'RIGHT',
+    Enter: 'OK', Backspace: 'BACK', Escape: 'BACK', Home: 'HOME'
+  };
+  document.addEventListener('keydown', (e) => {
+    if (document.querySelector('.remote').classList.contains('kbmode')) {
+      let code = null;
+      if (e.key === ' ') code = 62;
+      else if (e.key === 'Backspace') code = 67;
+      else if (e.key === 'Enter') code = 66;
+      else if (e.key === 'Escape') { e.preventDefault(); toggleKb(); return; }
+      else if (e.key.length === 1) code = codeForChar(e.key.toLowerCase());
+      if (code != null) { e.preventDefault(); sendCode(code, null); return; }
+    }
+    const name = KEYMAP[e.key];
+    if (name) {
+      e.preventDefault();
+      const map = { UP:'.up', DOWN:'.down', LEFT:'.left', RIGHT:'.right', OK:'.ok', BACK:'.func .fbtn', HOME:'.home' };
+      press(name, document.querySelector(map[name]));
+    }
+  });
+</script>
+</body>
+</html>

@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="com.motou.btpair"
+    android:versionCode="1"
+    android:versionName="1.0">
+
+    <uses-sdk android:minSdkVersion="19" android:targetSdkVersion="19" />
+
+    <uses-permission android:name="android.permission.BLUETOOTH" />
+    <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" />
+    <!-- 若能以系统/特权身份安装可获得该权限, 用于自动确认配对 -->
+    <uses-permission android:name="android.permission.BLUETOOTH_PRIVILEGED" />
+
+    <application
+        android:label="BT Pair"
+        android:allowBackup="true">
+
+        <activity
+            android:name=".MainActivity"
+            android:label="BT Pair"
+            android:launchMode="singleTop">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+                <!-- TV 桌面入口 -->
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!-- 命令行(adb)触发: 扫描/配对/解绑/开蓝牙, 无需界面 -->
+        <receiver android:name=".BtControlReceiver" android:exported="true">
+            <intent-filter>
+                <action android:name="com.motou.btpair.SCAN" />
+                <action android:name="com.motou.btpair.PAIR" />
+                <action android:name="com.motou.btpair.UNPAIR" />
+                <action android:name="com.motou.btpair.ENABLE" />
+                <action android:name="com.motou.btpair.LIST" />
+                <action android:name="com.motou.btpair.CONNECT" />
+                <action android:name="com.motou.btpair.DISCONNECT" />
+            </intent-filter>
+        </receiver>
+
+        <!-- 连接/断开音频 profile(A2DP/HFP) -->
+        <service android:name=".BtConnectService" android:exported="true" />
+
+        <!-- 自动应答系统配对请求(本机无系统配对弹窗, 必须自行处理) -->
+        <receiver android:name=".PairingRequestReceiver" android:exported="true">
+            <intent-filter android:priority="1000">
+                <action android:name="android.bluetooth.device.action.PAIRING_REQUEST" />
+            </intent-filter>
+        </receiver>
+    </application>
+</manifest>

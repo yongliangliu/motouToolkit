@@ -1,0 +1,435 @@
+================================================================================
+ 魔投(MoTou)投屏设备 —— 私有控制协议说明与实例
+================================================================================
+逆向来源 : com.motou.tv:dlnadmc:1.3.0.6  (libmotoudlna.so, arm64-v8a)
+实现层次 : Java(MTDlnaImpl/DlnaJni) 仅转发 -> native C++ 真正拼装并发送 SOAP
+核心函数 : DlnaAPI::sendPrivateSettingEvent(udn, const char* type, value, cb)
+           每条命令的 `type` = 下文 <cmd> 的明文常量(已逐个反汇编 x2 寄存器确认)
+说明     : 全部为 UPnP SOAP over HTTP，不是 REST。所有请求均为 HTTP POST。
+
+--------------------------------------------------------------------------------
+0. 通用规则
+--------------------------------------------------------------------------------
+基址        : http://<设备IP>:7300/motou        (部分固件为 7310 端口)
+传输         : HTTP 明文即可(设备同时监听 HTTPS，但 HTTP 已验证可用)
+请求方法     : POST
+请求头       :
+    Content-Type: text/xml; charset="utf-8"
+    SOAPAction : "<服务类型>#<action名>"
+Body 结构    : 标准 SOAP Envelope，Body 内放 <u:action名 xmlns:u="服务类型">...</u:action名>
+
+一次请求只有 3 处会变：
+    (1) 控制URL 路径
+    (2) SOAPAction 头
+    (3) Body 里的 action 名 与 参数
+
+判定成功     : 响应 <settingResult>/<VideoShotResult> 内是转义 JSON，
+              形如 {"data":{...},"errCode":0,"success":true}
+              errCode==0 && success==true 即成功。
+
+获取真实控制URL的稳妥做法(端口/路径随固件不同)：
+    GET http://<设备IP>:7300/motou/desc      解析描述文档里的 controlURL
+
+变量约定(下文实例统一使用)：
+    IP=192.168.1.46
+
+================================================================================
+ 服务一 : MoTouSettingService  —— 设置 / 诊断类(覆盖 13 条命令)
+================================================================================
+服务类型   : urn:schemas-upnp-org:service:MoTouSettingService:1
+控制URL    : /motou/svc/upnp-org/MoTouSettingService/action
+SOAPAction : urn:schemas-upnp-org:service:MoTouSettingService:1#MoTouSettingEvents
+action     : MoTouSettingEvents
+入参       : cmd(命令明文)  +  value(参数，无参数时留空)
+出参       : settingResult (转义 JSON)
+
+命令一览：
+  cmd                          | value            | 含义
+  -----------------------------+------------------+---------------------------
+  privateRemoteDiagnosis       | 空               | 远程诊断
+  privateNetDiagnosis          | 空               | 网络诊断
+  privateGetSystemInfo         | 空               | 获取系统信息
+  privateReboot                | 空               | 重启设备
+  privateFactoryReset          | 空               | 恢复出厂设置
+  privateReconnect             | 空               | 重新连接
+  privateGetMiracastStatus     | 空               | 查询 Miracast 状态
+  privateSetMiracast           | open / close     | 开 / 关 Miracast
+  privateRename                | <新设备名>       | 重命名设备
+  privateAdjustResolution      | <整数档位>       | 调整分辨率
+  privateAdjustSize            | <整数>           | 调整画面大小(过扫描)
+  privateStartDingMode         | 空               | 开启 Ding 模式
+  privateSetAudioReverseTrans  | open / close     | 音频反向传输开关
+
+--------------------------------------------------------------------------------
+通用模板(替换 CMD / VAL 即可发送任意一条)
+--------------------------------------------------------------------------------
+IP=192.168.1.46
+CMD=privateReboot
+VAL=
+
+curl -s -X POST "http://$IP:7300/motou/svc/upnp-org/MoTouSettingService/action" \
+  -H 'Content-Type: text/xml; charset="utf-8"' \
+  -H "SOAPAction: \"urn:schemas-upnp-org:service:MoTouSettingService:1#MoTouSettingEvents\"" \
+  --data-binary "<?xml version=\"1.0\" encoding=\"utf-8\"?><s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\" s:encodingStyle=\"http://schemas.xmlsoap.org/soap/encoding/\"><s:Body><u:MoTouSettingEvents xmlns:u=\"urn:schemas-upnp-org:service:MoTouSettingService:1\"><cmd>$CMD</cmd><value>$VAL</value></u:MoTouSettingEvents></s:Body></s:Envelope>"
+
+--------------------------------------------------------------------------------
+逐条完整实例
+--------------------------------------------------------------------------------
+
+[1] 远程诊断 privateRemoteDiagnosis
+--------------------------------------------------------------------------------
+curl -s -X POST "http://192.168.1.46:7300/motou/svc/upnp-org/MoTouSettingService/action" \
+  -H 'Content-Type: text/xml; charset="utf-8"' \
+  -H 'SOAPAction: "urn:schemas-upnp-org:service:MoTouSettingService:1#MoTouSettingEvents"' \
+  --data-binary '<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/"><s:Body><u:MoTouSettingEvents xmlns:u="urn:schemas-upnp-org:service:MoTouSettingService:1"><cmd>privateRemoteDiagnosis</cmd><value></value></u:MoTouSettingEvents></s:Body></s:Envelope>'
+
+[2] 网络诊断 privateNetDiagnosis
+--------------------------------------------------------------------------------
+curl -s -X POST "http://192.168.1.46:7300/motou/svc/upnp-org/MoTouSettingService/action" \
+  -H 'Content-Type: text/xml; charset="utf-8"' \
+  -H 'SOAPAction: "urn:schemas-upnp-org:service:MoTouSettingService:1#MoTouSettingEvents"' \
+  --data-binary '<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/"><s:Body><u:MoTouSettingEvents xmlns:u="urn:schemas-upnp-org:service:MoTouSettingService:1"><cmd>privateNetDiagnosis</cmd><value></value></u:MoTouSettingEvents></s:Body></s:Envelope>'
+
+[3] 获取系统信息 privateGetSystemInfo
+--------------------------------------------------------------------------------
+curl -s -X POST "http://192.168.1.46:7300/motou/svc/upnp-org/MoTouSettingService/action" \
+  -H 'Content-Type: text/xml; charset="utf-8"' \
+  -H 'SOAPAction: "urn:schemas-upnp-org:service:MoTouSettingService:1#MoTouSettingEvents"' \
+  --data-binary '<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/"><s:Body><u:MoTouSettingEvents xmlns:u="urn:schemas-upnp-org:service:MoTouSettingService:1"><cmd>privateGetSystemInfo</cmd><value></value></u:MoTouSettingEvents></s:Body></s:Envelope>'
+
+[4] 重启设备 privateReboot
+--------------------------------------------------------------------------------
+curl -s -X POST "http://192.168.1.46:7300/motou/svc/upnp-org/MoTouSettingService/action" \
+  -H 'Content-Type: text/xml; charset="utf-8"' \
+  -H 'SOAPAction: "urn:schemas-upnp-org:service:MoTouSettingService:1#MoTouSettingEvents"' \
+  --data-binary '<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/"><s:Body><u:MoTouSettingEvents xmlns:u="urn:schemas-upnp-org:service:MoTouSettingService:1"><cmd>privateReboot</cmd><value></value></u:MoTouSettingEvents></s:Body></s:Envelope>'
+
+[5] 恢复出厂 privateFactoryReset
+--------------------------------------------------------------------------------
+curl -s -X POST "http://192.168.1.46:7300/motou/svc/upnp-org/MoTouSettingService/action" \
+  -H 'Content-Type: text/xml; charset="utf-8"' \
+  -H 'SOAPAction: "urn:schemas-upnp-org:service:MoTouSettingService:1#MoTouSettingEvents"' \
+  --data-binary '<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/"><s:Body><u:MoTouSettingEvents xmlns:u="urn:schemas-upnp-org:service:MoTouSettingService:1"><cmd>privateFactoryReset</cmd><value></value></u:MoTouSettingEvents></s:Body></s:Envelope>'
+
+[6] 重新连接 privateReconnect
+--------------------------------------------------------------------------------
+curl -s -X POST "http://192.168.1.46:7300/motou/svc/upnp-org/MoTouSettingService/action" \
+  -H 'Content-Type: text/xml; charset="utf-8"' \
+  -H 'SOAPAction: "urn:schemas-upnp-org:service:MoTouSettingService:1#MoTouSettingEvents"' \
+  --data-binary '<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/"><s:Body><u:MoTouSettingEvents xmlns:u="urn:schemas-upnp-org:service:MoTouSettingService:1"><cmd>privateReconnect</cmd><value></value></u:MoTouSettingEvents></s:Body></s:Envelope>'
+
+[7] 查询 Miracast 状态 privateGetMiracastStatus
+--------------------------------------------------------------------------------
+curl -s -X POST "http://192.168.1.46:7300/motou/svc/upnp-org/MoTouSettingService/action" \
+  -H 'Content-Type: text/xml; charset="utf-8"' \
+  -H 'SOAPAction: "urn:schemas-upnp-org:service:MoTouSettingService:1#MoTouSettingEvents"' \
+  --data-binary '<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/"><s:Body><u:MoTouSettingEvents xmlns:u="urn:schemas-upnp-org:service:MoTouSettingService:1"><cmd>privateGetMiracastStatus</cmd><value></value></u:MoTouSettingEvents></s:Body></s:Envelope>'
+
+[8] 开启 Miracast privateSetMiracast (value=open；关闭用 close)
+--------------------------------------------------------------------------------
+curl -s -X POST "http://192.168.1.46:7300/motou/svc/upnp-org/MoTouSettingService/action" \
+  -H 'Content-Type: text/xml; charset="utf-8"' \
+  -H 'SOAPAction: "urn:schemas-upnp-org:service:MoTouSettingService:1#MoTouSettingEvents"' \
+  --data-binary '<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/"><s:Body><u:MoTouSettingEvents xmlns:u="urn:schemas-upnp-org:service:MoTouSettingService:1"><cmd>privateSetMiracast</cmd><value>open</value></u:MoTouSettingEvents></s:Body></s:Envelope>'
+
+[9] 重命名 privateRename (value=新名字)
+--------------------------------------------------------------------------------
+curl -s -X POST "http://192.168.1.46:7300/motou/svc/upnp-org/MoTouSettingService/action" \
+  -H 'Content-Type: text/xml; charset="utf-8"' \
+  -H 'SOAPAction: "urn:schemas-upnp-org:service:MoTouSettingService:1#MoTouSettingEvents"' \
+  --data-binary '<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/"><s:Body><u:MoTouSettingEvents xmlns:u="urn:schemas-upnp-org:service:MoTouSettingService:1"><cmd>privateRename</cmd><value>客厅电视</value></u:MoTouSettingEvents></s:Body></s:Envelope>'
+
+[10] 调整分辨率 privateAdjustResolution (value=整数档位，示例 1)
+--------------------------------------------------------------------------------
+curl -s -X POST "http://192.168.1.46:7300/motou/svc/upnp-org/MoTouSettingService/action" \
+  -H 'Content-Type: text/xml; charset="utf-8"' \
+  -H 'SOAPAction: "urn:schemas-upnp-org:service:MoTouSettingService:1#MoTouSettingEvents"' \
+  --data-binary '<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/"><s:Body><u:MoTouSettingEvents xmlns:u="urn:schemas-upnp-org:service:MoTouSettingService:1"><cmd>privateAdjustResolution</cmd><value>1</value></u:MoTouSettingEvents></s:Body></s:Envelope>'
+
+[11] 调整画面大小 privateAdjustSize (value=整数，示例 95 表示过扫描百分比)
+--------------------------------------------------------------------------------
+curl -s -X POST "http://192.168.1.46:7300/motou/svc/upnp-org/MoTouSettingService/action" \
+  -H 'Content-Type: text/xml; charset="utf-8"' \
+  -H 'SOAPAction: "urn:schemas-upnp-org:service:MoTouSettingService:1#MoTouSettingEvents"' \
+  --data-binary '<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/"><s:Body><u:MoTouSettingEvents xmlns:u="urn:schemas-upnp-org:service:MoTouSettingService:1"><cmd>privateAdjustSize</cmd><value>95</value></u:MoTouSettingEvents></s:Body></s:Envelope>'
+
+[12] 开启 Ding 模式 privateStartDingMode
+--------------------------------------------------------------------------------
+curl -s -X POST "http://192.168.1.46:7300/motou/svc/upnp-org/MoTouSettingService/action" \
+  -H 'Content-Type: text/xml; charset="utf-8"' \
+  -H 'SOAPAction: "urn:schemas-upnp-org:service:MoTouSettingService:1#MoTouSettingEvents"' \
+  --data-binary '<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/"><s:Body><u:MoTouSettingEvents xmlns:u="urn:schemas-upnp-org:service:MoTouSettingService:1"><cmd>privateStartDingMode</cmd><value></value></u:MoTouSettingEvents></s:Body></s:Envelope>'
+
+[13] 音频反向传输 privateSetAudioReverseTrans (value=open/close)
+--------------------------------------------------------------------------------
+curl -s -X POST "http://192.168.1.46:7300/motou/svc/upnp-org/MoTouSettingService/action" \
+  -H 'Content-Type: text/xml; charset="utf-8"' \
+  -H 'SOAPAction: "urn:schemas-upnp-org:service:MoTouSettingService:1#MoTouSettingEvents"' \
+  --data-binary '<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/"><s:Body><u:MoTouSettingEvents xmlns:u="urn:schemas-upnp-org:service:MoTouSettingService:1"><cmd>privateSetAudioReverseTrans</cmd><value>open</value></u:MoTouSettingEvents></s:Body></s:Envelope>'
+
+
+================================================================================
+ 服务二 : MoTouKeyEvents  —— 遥控按键
+================================================================================
+服务类型   : urn:schemas-upnp-org:service:MoTouKeyEvents:1
+控制URL    : /motou/svc/upnp-org/MoTouKeyEvents/action
+SOAPAction : urn:schemas-upnp-org:service:MoTouKeyEvents:1#SendClickEvent
+action     : SendClickEvent
+入参       : Key  (Android keycode 字符串)
+常用 keycode:
+    3  = HOME        4  = BACK
+    19 = 上(UP)      20 = 下(DOWN)    21 = 左(LEFT)   22 = 右(RIGHT)
+    23 = 确定(OK / DPAD_CENTER)
+    24 = 音量+       25 = 音量-       26 = 电源
+
+[实例] 按 OK 键 (keycode 23)
+--------------------------------------------------------------------------------
+curl -s -X POST "http://192.168.1.46:7300/motou/svc/upnp-org/MoTouKeyEvents/action" \
+  -H 'Content-Type: text/xml; charset="utf-8"' \
+  -H 'SOAPAction: "urn:schemas-upnp-org:service:MoTouKeyEvents:1#SendClickEvent"' \
+  --data-binary '<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/"><s:Body><u:SendClickEvent xmlns:u="urn:schemas-upnp-org:service:MoTouKeyEvents:1"><Key>23</Key></u:SendClickEvent></s:Body></s:Envelope>'
+
+[实例] 按 返回键 (keycode 4)，其它方向键把 <Key> 换成对应数字即可
+--------------------------------------------------------------------------------
+curl -s -X POST "http://192.168.1.46:7300/motou/svc/upnp-org/MoTouKeyEvents/action" \
+  -H 'Content-Type: text/xml; charset="utf-8"' \
+  -H 'SOAPAction: "urn:schemas-upnp-org:service:MoTouKeyEvents:1#SendClickEvent"' \
+  --data-binary '<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/"><s:Body><u:SendClickEvent xmlns:u="urn:schemas-upnp-org:service:MoTouKeyEvents:1"><Key>4</Key></u:SendClickEvent></s:Body></s:Envelope>'
+
+
+================================================================================
+ 服务三 : MoTouVideoSnapshotService  —— 投屏画面截图
+================================================================================
+服务类型   : urn:schemas-upnp-org:service:MoTouVideoSnapshotService:1
+控制URL    : /motou/svc/upnp-org/MoTouVideoSnapshotService/action
+SOAPAction : urn:schemas-upnp-org:service:MoTouVideoSnapshotService:1#getMoTouVideoShotEvents
+action     : getMoTouVideoShotEvents
+入参       : cmd(=videoShot)  +  value
+出参       : VideoShotResult (转义 JSON，通常含截图地址/base64)
+
+[实例] 触发截图
+--------------------------------------------------------------------------------
+curl -s -X POST "http://192.168.1.46:7300/motou/svc/upnp-org/MoTouVideoSnapshotService/action" \
+  -H 'Content-Type: text/xml; charset="utf-8"' \
+  -H 'SOAPAction: "urn:schemas-upnp-org:service:MoTouVideoSnapshotService:1#getMoTouVideoShotEvents"' \
+  --data-binary '<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/"><s:Body><u:getMoTouVideoShotEvents xmlns:u="urn:schemas-upnp-org:service:MoTouVideoSnapshotService:1"><cmd>videoShot</cmd><value></value></u:getMoTouVideoShotEvents></s:Body></s:Envelope>'
+
+
+================================================================================
+ 服务四 : AVTransport / RenderingControl  —— 播放与音量控制
+================================================================================
+说明：设备同时实现标准 UPnP 播放/渲染服务，另含私有扩展 CommonCmd。
+      控制URL 与各 action 参数以 /motou/desc 描述文档为准(不同固件可能不同)。
+
+服务类型   : urn:schemas-upnp-org:service:AVTransport:1
+标准 action: SetAVTransportURI(投视频) / Play / Pause / Stop / Seek
+私有 action: CommonCmd (入参 InstanceID + CommandData)
+            SeekAndSetAVTransportURI (边跳转边设置播放地址)
+
+[实例] 投放一个视频 URL (标准 SetAVTransportURI)
+--------------------------------------------------------------------------------
+curl -s -X POST "http://192.168.1.46:7300/motou/svc/upnp-org/AVTransport/action" \
+  -H 'Content-Type: text/xml; charset="utf-8"' \
+  -H 'SOAPAction: "urn:schemas-upnp-org:service:AVTransport:1#SetAVTransportURI"' \
+  --data-binary '<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/"><s:Body><u:SetAVTransportURI xmlns:u="urn:schemas-upnp-org:service:AVTransport:1"><InstanceID>0</InstanceID><CurrentURI>http://example.com/test.mp4</CurrentURI><CurrentURIMetaData></CurrentURIMetaData></u:SetAVTransportURI></s:Body></s:Envelope>'
+
+[实例] 开始播放 Play
+--------------------------------------------------------------------------------
+curl -s -X POST "http://192.168.1.46:7300/motou/svc/upnp-org/AVTransport/action" \
+  -H 'Content-Type: text/xml; charset="utf-8"' \
+  -H 'SOAPAction: "urn:schemas-upnp-org:service:AVTransport:1#Play"' \
+  --data-binary '<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/"><s:Body><u:Play xmlns:u="urn:schemas-upnp-org:service:AVTransport:1"><InstanceID>0</InstanceID><Speed>1</Speed></u:Play></s:Body></s:Envelope>'
+
+[实例] 暂停 Pause
+--------------------------------------------------------------------------------
+curl -s -X POST "http://192.168.1.46:7300/motou/svc/upnp-org/AVTransport/action" \
+  -H 'Content-Type: text/xml; charset="utf-8"' \
+  -H 'SOAPAction: "urn:schemas-upnp-org:service:AVTransport:1#Pause"' \
+  --data-binary '<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/"><s:Body><u:Pause xmlns:u="urn:schemas-upnp-org:service:AVTransport:1"><InstanceID>0</InstanceID></u:Pause></s:Body></s:Envelope>'
+
+[实例] 停止 Stop
+--------------------------------------------------------------------------------
+curl -s -X POST "http://192.168.1.46:7300/motou/svc/upnp-org/AVTransport/action" \
+  -H 'Content-Type: text/xml; charset="utf-8"' \
+  -H 'SOAPAction: "urn:schemas-upnp-org:service:AVTransport:1#Stop"' \
+  --data-binary '<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/"><s:Body><u:Stop xmlns:u="urn:schemas-upnp-org:service:AVTransport:1"><InstanceID>0</InstanceID></u:Stop></s:Body></s:Envelope>'
+
+[实例] 跳转进度 Seek (Target 为 REL_TIME，格式 HH:MM:SS)
+--------------------------------------------------------------------------------
+curl -s -X POST "http://192.168.1.46:7300/motou/svc/upnp-org/AVTransport/action" \
+  -H 'Content-Type: text/xml; charset="utf-8"' \
+  -H 'SOAPAction: "urn:schemas-upnp-org:service:AVTransport:1#Seek"' \
+  --data-binary '<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/"><s:Body><u:Seek xmlns:u="urn:schemas-upnp-org:service:AVTransport:1"><InstanceID>0</InstanceID><Unit>REL_TIME</Unit><Target>00:10:00</Target></u:Seek></s:Body></s:Envelope>'
+
+[实例] 私有通用命令 CommonCmd (CommandData 内放业务 JSON)
+--------------------------------------------------------------------------------
+curl -s -X POST "http://192.168.1.46:7300/motou/svc/upnp-org/AVTransport/action" \
+  -H 'Content-Type: text/xml; charset="utf-8"' \
+  -H 'SOAPAction: "urn:schemas-upnp-org:service:AVTransport:1#CommonCmd"' \
+  --data-binary '<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/"><s:Body><u:CommonCmd xmlns:u="urn:schemas-upnp-org:service:AVTransport:1"><InstanceID>0</InstanceID><CommandData>{}</CommandData></u:CommonCmd></s:Body></s:Envelope>'
+
+--------------------------------------------------------------------------------
+音量 / 静音 (RenderingControl:1)
+--------------------------------------------------------------------------------
+服务类型 : urn:schemas-upnp-org:service:RenderingControl:1
+action   : SetVolume / GetVolume / SetMute / GetMute
+
+[实例] 设置音量为 20
+--------------------------------------------------------------------------------
+curl -s -X POST "http://192.168.1.46:7300/motou/svc/upnp-org/RenderingControl/action" \
+  -H 'Content-Type: text/xml; charset="utf-8"' \
+  -H 'SOAPAction: "urn:schemas-upnp-org:service:RenderingControl:1#SetVolume"' \
+  --data-binary '<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/"><s:Body><u:SetVolume xmlns:u="urn:schemas-upnp-org:service:RenderingControl:1"><InstanceID>0</InstanceID><Channel>Master</Channel><DesiredVolume>20</DesiredVolume></u:SetVolume></s:Body></s:Envelope>'
+
+[实例] 静音 SetMute (取消静音把 DesiredMute 改为 0)
+--------------------------------------------------------------------------------
+curl -s -X POST "http://192.168.1.46:7300/motou/svc/upnp-org/RenderingControl/action" \
+  -H 'Content-Type: text/xml; charset="utf-8"' \
+  -H 'SOAPAction: "urn:schemas-upnp-org:service:RenderingControl:1#SetMute"' \
+  --data-binary '<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/"><s:Body><u:SetMute xmlns:u="urn:schemas-upnp-org:service:RenderingControl:1"><InstanceID>0</InstanceID><Channel>Master</Channel><DesiredMute>1</DesiredMute></u:SetMute></s:Body></s:Envelope>'
+
+
+================================================================================
+ 附录 A : 一行触发任意设置命令的 bash 函数
+================================================================================
+motou() {
+  # 用法: motou <IP> <cmd> [value]
+  local ip="$1" cmd="$2" val="$3"
+  curl -s -X POST "http://$ip:7300/motou/svc/upnp-org/MoTouSettingService/action" \
+    -H 'Content-Type: text/xml; charset="utf-8"' \
+    -H "SOAPAction: \"urn:schemas-upnp-org:service:MoTouSettingService:1#MoTouSettingEvents\"" \
+    --data-binary "<?xml version=\"1.0\" encoding=\"utf-8\"?><s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\" s:encodingStyle=\"http://schemas.xmlsoap.org/soap/encoding/\"><s:Body><u:MoTouSettingEvents xmlns:u=\"urn:schemas-upnp-org:service:MoTouSettingService:1\"><cmd>$cmd</cmd><value>$val</value></u:MoTouSettingEvents></s:Body></s:Envelope>"
+}
+# 示例:
+#   motou 192.168.1.46 privateRemoteDiagnosis
+#   motou 192.168.1.46 privateSetMiracast open
+#   motou 192.168.1.46 privateRename 客厅电视
+
+================================================================================
+ 附录 B : 备注
+================================================================================
+1. 端口以设备为准：优先 7300，个别固件为 7310；设备也开放同端口 HTTPS
+   (自签名证书，curl 需加 -k)。HTTP 明文已实测可用。
+2. 若不确定控制URL，先 GET http://<ip>:7300/motou/desc 解析各服务 controlURL。
+3. 设备 IP 可用 SSDP(M-SEARCH) 或局域网扫描 7300 端口发现。
+4. 所有 <cmd> 明文均来自 libmotoudlna.so 的 .rodata 常量，与 Java 层
+   MTDlnaImpl/DlnaJni 的 private* 方法一一对应。
+
+
+================================================================================
+ 附录 C : 安卓应用(APK)安装方法
+================================================================================
+说明：上述 SOAP 私有协议只覆盖设置/按键/播放/截图，并不提供直接安装第三方
+      APK 的接口(见附录 D 的实测结论)。安装 APK 的可行路径是走设备的
+      ADB(Android Debug Bridge)通道：先设法开启 ADB，再通过网络 adb
+      connect + adb install 完成安装。
+
+前提条件：
+  - 本机(电脑)已安装 adb：
+        brew install --cask android-platform-tools     # macOS
+        which adb                                       # 验证
+  - 设备已开启 ADB(TCP 5555 端口开放)。若未开启，见下方「步骤 0」。
+
+--------------------------------------------------------------------------------
+步骤 0 : 开启设备 ADB (对应 enable_adb.py)
+--------------------------------------------------------------------------------
+目标：让设备执行 `settings put global adb_enabled 1`，使 5555 端口打开。
+验证信号：5555 端口从 closed 变为 OPEN。
+
+途径 A(推荐/最稳)：在电视端用遥控器进入「工程模式」后开启 ADB。
+途径 B(脚本尝试)：向设备各可疑命令端口批量下发 shell 命令(格式未公开，
+                 脚本用多种候选格式盲发，发送前后探测 5555 端口是否打开)：
+
+    python3 enable_adb.py
+    python3 enable_adb.py --cmd "settings put global adb_enabled 1"
+    python3 enable_adb.py --ip 192.168.1.46 --verbose
+
+注意：若「工程模式」是需在电视端手动进入的前置步骤，则未进入前途径 B 可能
+      无效。拿到确切下发接口(端口/编码)后，可在 enable_adb.py 的
+      build_payloads() 中补充以精确复现。
+
+--------------------------------------------------------------------------------
+步骤 1 : 连接并安装 APK (对应 install_apk.py)
+--------------------------------------------------------------------------------
+ADB_PORT = 5555
+
+手动命令行方式：
+    adb connect 192.168.1.46:5555
+    adb devices                                   # 确认设备已连接
+    adb -s 192.168.1.46:5555 install -r /path/to/app.apk
+    # 输出 Success 即安装成功；首次连接可能需在电视端确认授权弹窗。
+
+脚本方式(自动检查端口/连接/安装)：
+    python3 install_apk.py /path/to/app.apk
+    python3 install_apk.py /path/to/app.apk --ip 192.168.1.46
+    python3 install_apk.py --status               # 只检查 ADB 连接状态
+
+脚本流程：
+    1) which adb 检查本机是否装有 adb；
+    2) 探测 <ip>:5555 是否开放，未开放则提示先执行步骤 0；
+    3) adb connect <ip>:5555，adb devices 确认连接建立；
+    4) adb -s <ip>:5555 install -r <apk>，输出含 Success 判定成功。
+
+⚠ 重要(本设备实测)：MagicCast_M18C 为生产版受限 ROM，adb shell
+   用户(uid 2000)无 INSTALL_PACKAGES 权限、adb root 被禁、无 su，
+   因此上面的 `adb install` 往往直接报 SecurityException 而失败。
+   若遇到此情况，改用下方「步骤 2」的厂商工厂安装服务提权。
+
+--------------------------------------------------------------------------------
+步骤 2 : 受限 ROM 下利用厂商工厂安装服务静默装包 (实测可用)
+--------------------------------------------------------------------------------
+原理：系统内置服务 com.giec.installservice(sharedUserId=android.uid.system，
+      本身持有 INSTALL_PACKAGES)收到广播 action=
+      com.giec.installservice.media_mounted 后，读 extra "MediaPath"，对其
+      substring(7) 去掉 "file://" 前缀，然后以 system 身份执行
+      `pm install -r <path>/BoardTest.apk`。服务仅校验目录下
+      BoardTest.apk 与 giec_ott_test_info.txt 两个文件是否存在。
+
+命令(仍需先按步骤 0/1 连上 adb，但不需安装权限)：
+    # 1) 目标 APK 改名 BoardTest.apk 推入 /sdcard/bt/
+    adb -s 192.168.1.46:5555 shell mkdir -p /sdcard/bt
+    adb -s 192.168.1.46:5555 push /path/to/app.apk /sdcard/bt/BoardTest.apk
+    # 2) 创建校验用空标志文件
+    adb -s 192.168.1.46:5555 shell touch /sdcard/bt/giec_ott_test_info.txt
+    # 3) 触发工厂安装服务(am 必须带 --user 0，否则报
+    #    user -2 / INTERACT_ACROSS_USERS_FULL)
+    adb -s 192.168.1.46:5555 shell am startservice --user 0 \
+        -n com.giec.installservice/.InstallService \
+        -a com.giec.installservice.media_mounted \
+        --es MediaPath file:///sdcard/bt
+
+关键点：
+  - MediaPath 前缀 file:// 会被服务 substring(7) 截去，故实际目录为
+    /sdcard/bt；APK 必须改名为 BoardTest.apk。
+  - 无需 root / INSTALL_PACKAGES，走系统服务提权；已实测成功安装
+    SmartTube(org.smarttube.beta)。
+
+--------------------------------------------------------------------------------
+卸载 / 常用 adb 辅助命令
+--------------------------------------------------------------------------------
+    adb -s 192.168.1.46:5555 shell pm list packages       # 列出已装包名
+    adb -s 192.168.1.46:5555 uninstall <包名>              # 卸载
+    adb -s 192.168.1.46:5555 shell getprop ro.product.model  # 查看机型
+    adb disconnect 192.168.1.46:5555                      # 断开连接
+
+
+================================================================================
+ 附录 D : 关于「无 ADB 时能否远程装 APK」的实测结论
+================================================================================
+结论：目前未发现 SOAP/私有命令通道存在「URL 下载式」的远程安装接口。
+
+实测方法(对应 install_fuzz.py，回环探测)：
+  1. 在本机起一个 HTTP 服务器，记录所有进来的请求(URL 编码了候选编号)；
+  2. 向设备命令端口批量下发大量「下载并安装」候选命令，其携带的 URL 指向
+     本机服务器的唯一路径；
+  3. 若某候选让设备真的回本机拉取 APK，服务器日志即出现对应路径 => 命中。
+
+    python3 install_fuzz.py                       # 用内置候选集跑一轮
+    python3 install_fuzz.py --myip 192.168.1.105  # 指定本机 IP(默认自动探测)
+    python3 install_fuzz.py --apk /path/app.apk   # 命中后真正提供该 APK 文件
+
+实测现象：内置候选集(根路径/参数名/action 风格/专有路径/DOP JSON 等)均未
+         触发任何回连，说明安装并非简单的 URL 下载式。因此安装 APK 仍需走
+         附录 C 的 ADB 通道。若后续抓到官方 App 的真实安装流量，可在
+         install_fuzz.py 的 build_candidates() 中增补新假设继续验证。
+================================================================================

@@ -1,0 +1,12 @@
+# macOS
+.DS_Store
+
+# Android / Gradle 生成物与本机配置
+.gradle/
+build/
+local.properties
+*.iml
+.idea/
+
+# 调试临时截图
+preview_shot*.png

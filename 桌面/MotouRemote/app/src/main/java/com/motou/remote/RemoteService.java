@@ -1,0 +1,204 @@
+package com.motou.remote;
+
+import android.app.ActivityManager;
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.Service;
+import android.content.ComponentName;
+import android.content.Context;
+import android.content.Intent;
+import android.os.Build;
+import android.os.Handler;
+import android.os.IBinder;
+import android.os.Looper;
+import android.os.PowerManager;
+import android.util.Log;
+
+import java.io.IOException;
+import java.util.List;
+
+/**
+ * 常驻前台服务：进程内启动内嵌 HTTP 服务，供手机浏览器访问遥控页面。
+ * START_STICKY 保证被系统回收后自动重启。
+ */
+public class RemoteService extends Service {
+
+    static final String TAG = "MotouRemote";
+    static final int PORT = 9999;
+    private static final String CHANNEL_ID = "motou_remote";
+    private static final int NOTIF_ID = 1;
+
+    private RemoteHttpServer httpServer;
+    private MotouController controller;
+    private PowerManager.WakeLock wakeLock;
+
+    // 「接管桌面」看门狗：homeshell（系统默认 HOME）抢到前台时，把魔投桌面切回前台。
+    private static final String HOMESHELL_PKG = "com.yunos.tv.homeshell";
+    private static final long GUARD_INTERVAL_MS = 500L;
+    private Handler guardHandler;
+
+    @Override
+    public void onCreate() {
+        super.onCreate();
+        controller = new MotouController(this);
+        startForegroundCompat();
+        acquireWakeLock();
+        // 发现 controlURL + 启动 HTTP 服务，放到后台线程避免阻塞主线程
+        new Thread(() -> {
+            controller.discoverUrls();
+            try {
+                httpServer = new RemoteHttpServer(this, controller, PORT);
+                httpServer.start();
+                Log.i(TAG, "HTTP server started on 0.0.0.0:" + PORT
+                        + " , open http://" + Net.localIp(this) + ":" + PORT);
+            } catch (IOException e) {
+                Log.e(TAG, "HTTP server start failed", e);
+            }
+        }, "motou-http-boot").start();
+
+        startHomeGuard();
+    }
+
+    @Override
+    public int onStartCommand(Intent intent, int flags, int startId) {
+        // 开机启动时，homeshell 会抢占默认 HOME，延迟拉起魔投桌面把自己置于前台。
+        if (intent != null && intent.getBooleanExtra(EXTRA_BOOT_HOME, false)) {
+            scheduleHomeLaunch();
+        }
+        return START_STICKY;
+    }
+
+    /** 延迟拉起魔投桌面（LauncherActivity），绕过被 homeshell 抢占的默认 HOME。 */
+    private void scheduleHomeLaunch() {
+        new Handler(Looper.getMainLooper()).postDelayed(new Runnable() {
+            @Override public void run() {
+                try {
+                    Intent i = new Intent(RemoteService.this, LauncherActivity.class);
+                    i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
+                    startActivity(i);
+                } catch (Throwable ignore) {
+                }
+            }
+        }, 5000);
+    }
+
+    @Override
+    public void onDestroy() {
+        if (guardHandler != null) guardHandler.removeCallbacks(homeGuardTask);
+        if (httpServer != null) httpServer.stop();
+        if (wakeLock != null && wakeLock.isHeld()) wakeLock.release();
+        super.onDestroy();
+    }
+
+    @Override
+    public IBinder onBind(Intent intent) {
+        return null;
+    }
+
+    private void startForegroundCompat() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+            NotificationChannel ch = new NotificationChannel(
+                    CHANNEL_ID, "魔投遥控服务", NotificationManager.IMPORTANCE_MIN);
+            ch.setShowBadge(false);
+            if (nm != null) nm.createNotificationChannel(ch);
+            Notification n = new Notification.Builder(this, CHANNEL_ID)
+                    .setContentTitle("魔投遥控服务运行中")
+                    .setContentText("手机浏览器访问 " + Net.localIp(this) + ":" + PORT)
+                    .setSmallIcon(android.R.drawable.ic_menu_manage)
+                    .build();
+            startForeground(NOTIF_ID, n);
+        } else {
+            // 旧系统（含目标 YunOS 4.x）：普通 startForeground 用最简 Notification
+            try {
+                Notification n = new Notification.Builder(this)
+                        .setContentTitle("魔投遥控服务运行中")
+                        .setContentText("手机浏览器访问 " + Net.localIp(this) + ":" + PORT)
+                        .setSmallIcon(android.R.drawable.ic_menu_manage)
+                        .getNotification();
+                startForeground(NOTIF_ID, n);
+            } catch (Throwable t) {
+                // 某些定制 ROM 不支持前台通知，退化为普通后台服务
+            }
+        }
+    }
+
+    private void acquireWakeLock() {
+        try {
+            PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+            if (pm != null) {
+                wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, TAG + ":wl");
+                wakeLock.setReferenceCounted(false);
+                wakeLock.acquire();
+            }
+        } catch (Throwable ignore) {
+        }
+    }
+
+    /** 启动「接管桌面」看门狗：周期性检查前台，若是 homeshell 就切回魔投桌面。 */
+    private void startHomeGuard() {
+        if (guardHandler != null) return;
+        guardHandler = new Handler(Looper.getMainLooper());
+        guardHandler.postDelayed(homeGuardTask, GUARD_INTERVAL_MS);
+    }
+
+    private final Runnable homeGuardTask = new Runnable() {
+        @Override public void run() {
+            try {
+                if (Wallpaper.homeGuard(RemoteService.this)
+                        && isScreenOn() && isHomeshellForeground()) {
+                    Intent i = new Intent(RemoteService.this, LauncherActivity.class);
+                    i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
+                            | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
+                    startActivity(i);
+                }
+            } catch (Throwable ignore) {
+            } finally {
+                if (guardHandler != null) guardHandler.postDelayed(this, GUARD_INTERVAL_MS);
+            }
+        }
+    };
+
+    /** 前台应用是否为 homeshell（GET_TASKS 在 API19 仍返回真实栈顶）。 */
+    private boolean isHomeshellForeground() {
+        try {
+            ActivityManager am = (ActivityManager) getSystemService(ACTIVITY_SERVICE);
+            List<ActivityManager.RunningTaskInfo> tasks = am.getRunningTasks(1);
+            if (tasks != null && !tasks.isEmpty()) {
+                ComponentName top = tasks.get(0).topActivity;
+                return top != null && HOMESHELL_PKG.equals(top.getPackageName());
+            }
+        } catch (Throwable ignore) {
+        }
+        return false;
+    }
+
+    /** 屏幕熄灭时不打扰（避免看门狗把设备唤醒/切屏）。 */
+    private boolean isScreenOn() {
+        try {
+            PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+            return pm == null || pm.isScreenOn();
+        } catch (Throwable t) {
+            return true;
+        }
+    }
+
+    /** 便捷启动入口 */
+    static void startSelf(Context ctx) {
+        startSelf(ctx, false);
+    }
+
+    static final String EXTRA_BOOT_HOME = "boot_home";
+
+    /** 启动服务；bootHome=true 时开机后额外拉起魔投桌面。 */
+    static void startSelf(Context ctx, boolean bootHome) {
+        Intent i = new Intent(ctx, RemoteService.class);
+        if (bootHome) i.putExtra(EXTRA_BOOT_HOME, true);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            ctx.startForegroundService(i);
+        } else {
+            ctx.startService(i);
+        }
+    }
+}

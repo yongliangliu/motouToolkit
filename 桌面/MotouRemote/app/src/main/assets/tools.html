@@ -1,0 +1,400 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#000000">
+<title>魔投工具</title>
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { height: 100%; overscroll-behavior: none; background: #000; }
+  body {
+    margin: 0; height: 100vh; height: 100dvh; overflow: hidden;
+    display: flex; flex-direction: column;
+    background-color: #000;
+    background-image: linear-gradient(180deg, #000 0%, #000 max(calc(env(safe-area-inset-top) + 50px), 132px), #14141a 30%, #1e1e26 60%, #16161c 100%);
+    background-attachment: fixed;
+    font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+    color: #e8e8f0; -webkit-user-select: none; user-select: none;
+    touch-action: manipulation;
+    padding: max(env(safe-area-inset-top), 10px) 12px max(env(safe-area-inset-bottom), 14px);
+  }
+  .ic { width: 1em; height: 1em; display: block; fill: none; stroke: currentColor;
+    stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+
+  /* Tab 按钮条（含返回键作为首个紧凑项），选中态蓝色高亮 */
+  .tabs { display: flex; align-items: stretch; gap: clamp(6px, 2vw, 12px);
+    margin: 0 0 12px; }
+  .backbtn {
+    flex: 0 0 auto; width: 48px; border: none; cursor: pointer;
+    border-radius: 14px; font-size: 22px;
+    display: flex; align-items: center; justify-content: center;
+    background: linear-gradient(160deg, #40404b, #2a2a32); color: #dcdce8;
+    box-shadow: 0 4px 10px rgba(0,0,0,.4), inset 0 1px 2px rgba(255,255,255,.08);
+    transition: transform .1s;
+  }
+  .backbtn:active { transform: scale(.92); }
+  .tab {
+    flex: 1; min-height: 52px; border: none; border-radius: 14px; cursor: pointer;
+    background: linear-gradient(160deg, #40404b, #2a2a32);
+    color: #c7cad8; font-size: clamp(13px, 3.6vw, 15px); font-weight: 600;
+    box-shadow: 0 4px 10px rgba(0,0,0,.4), inset 0 1px 2px rgba(255,255,255,.08);
+    transition: transform .1s;
+  }
+  .tab:active { transform: scale(.95); }
+  .tab.active {
+    background: radial-gradient(circle at 50% 34%, #5a8bff, #274fce); color: #fff;
+    box-shadow: 0 4px 10px rgba(0,0,0,.45), inset 0 1px 2px rgba(255,255,255,.2),
+                0 0 0 2px rgba(90,139,255,.5);
+  }
+
+  .card { width: 100%; margin: 0; padding: 2px 0 2px; flex: 1 1 auto;
+    min-height: 0; overflow-y: auto; overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch; }
+  .sec { display: none; }
+  /* 激活的 tab 内容用 flex 列布局，让内部列表能撑满到底部 */
+  .sec.active { display: flex; flex-direction: column; }
+
+  .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .btn { border: none; border-radius: 12px; cursor: pointer; font-weight: 600;
+    color: #fff; padding: 12px 18px; font-size: 15px;
+    background: radial-gradient(circle at 50% 34%, #5a8bff, #274fce);
+    box-shadow: 0 4px 10px rgba(0,0,0,.4); transition: transform .1s; }
+  .btn:active { transform: scale(.95); }
+  .btn.ghost { background: linear-gradient(160deg, #40404b, #2a2a32); color: #dcdce8; }
+  .hint { color: #7d8090; font-size: 12px; margin-top: 10px; line-height: 1.5; }
+  input[type=text], textarea {
+    width: 100%; background: #0b0b10; border: 1px solid #2c2c38; border-radius: 12px;
+    color: #e8e8f0; font-size: 15px; padding: 12px; font-family: inherit; }
+  textarea { resize: vertical; -webkit-user-select: text; user-select: text; }
+  .mono { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
+  pre { background: #05050a; border: 1px solid #1e1e26; border-radius: 12px;
+    padding: 12px; margin: 12px 0 0; max-height: 42vh; overflow: auto;
+    white-space: pre-wrap; word-break: break-all; font-size: 13px; line-height: 1.45;
+    color: #cfd3e2; -webkit-user-select: text; user-select: text; }
+  .status { font-size: 13px; color: #9a9db0; margin-top: 10px; min-height: 18px; }
+  .status.ok { color: #47c26b; } .status.err { color: #ff6b6b; }
+  .quick { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+  .quick button { font-size: 12px; padding: 8px 11px; border: none; border-radius: 9px;
+    background: #23232d; color: #b9bccc; cursor: pointer; }
+
+  /* 文件/应用列表：撑满剩余高度到底部，列表内部滚动 */
+  .list { flex: 1 1 auto; min-height: 0; overflow: auto; margin-top: 12px; }
+  .item { display: flex; align-items: center; gap: 10px; padding: 12px 0;
+    border-bottom: 1px solid #2a2a34; }
+  .item .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis;
+    white-space: nowrap; font-size: 14px; }
+  .item .nm b { color: #8fb4ff; font-weight: 600; }
+  .item .nm .sub { color: #7d8090; font-size: 12px; }
+  .item .sz { color: #7d8090; font-size: 12px; white-space: nowrap; }
+  .mini { font-size: 12px; padding: 7px 12px; border: none; border-radius: 9px;
+    cursor: pointer; color: #dcdce8; background: #23232d; text-decoration: none; }
+  .mini.del { background: linear-gradient(160deg, #c0392b, #8e2b22); color: #fff; }
+
+  /* 壁纸：按功能分组的卡片，取代散排按钮 */
+  .wp-group { background: #1b1b22; border: 1px solid #26262f; border-radius: 14px;
+    padding: 14px; margin-bottom: 12px; }
+  .wp-label { font-size: 13px; font-weight: 700; color: #aeb2c4;
+    margin-bottom: 10px; letter-spacing: .3px; }
+  .wp-grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .btn.wide { width: 100%; }
+</style>
+</head>
+<body>
+  <div class="tabs">
+    <button class="backbtn" title="返回遥控" onclick="location.href='/'">
+      <svg viewBox="0 0 24 24" class="ic"><line x1="20" y1="12" x2="6" y2="12"/><polyline points="12 6 6 12 12 18"/></svg>
+    </button>
+    <button class="tab active" data-sec="exec" onclick="showTab('exec', this)">命令</button>
+    <button class="tab" data-sec="files" onclick="showTab('files', this)">文件</button>
+    <button class="tab" data-sec="apps" onclick="showTab('apps', this)">应用</button>
+    <button class="tab" data-sec="wp" onclick="showTab('wp', this)">壁纸</button>
+  </div>
+
+  <!-- 执行命令（默认） -->
+  <div class="card sec active" id="sec-exec">
+    <textarea id="cmd" class="mono" rows="2" placeholder="例如：getprop ro.build.version.release"></textarea>
+    <div class="row" style="margin-top:12px">
+      <button class="btn" onclick="runCmd()">执行</button>
+      <button class="btn ghost" onclick="document.getElementById('out').textContent=''">清空输出</button>
+    </div>
+    <div class="quick" id="quick"></div>
+    <div id="cmdStatus" class="status"></div>
+    <pre id="out" class="mono"></pre>
+  </div>
+
+  <!-- 文件浏览 / 上传 / 下载 / 删除 -->
+  <div class="card sec" id="sec-files">
+    <div class="row">
+      <input type="text" id="fpath" class="mono" value="/sdcard" style="flex:1;min-width:160px" placeholder="/sdcard">
+      <button class="btn" onclick="lsPath(document.getElementById('fpath').value)">打开</button>
+    </div>
+    <div class="row" style="margin-top:10px">
+      <button class="btn ghost" onclick="document.getElementById('upfile').click()">上传到此目录</button>
+      <span id="fsStatus" class="status" style="margin:0"></span>
+    </div>
+    <input type="file" id="upfile" style="display:none">
+    <div id="fslist" class="list"></div>
+  </div>
+
+  <!-- 应用：安装 APK + 已装应用（打开 / 隐藏托盘 / 卸载） -->
+  <div class="card sec" id="sec-apps">
+    <div class="row">
+      <button class="btn" onclick="document.getElementById('apk').click()">安装 APK</button>
+      <button class="btn ghost" onclick="loadApps()">刷新</button>
+      <span id="appStatus" class="status" style="margin:0"></span>
+    </div>
+    <input type="file" id="apk" accept=".apk,application/vnd.android.package-archive" style="display:none">
+    <div id="upStatus" class="status"></div>
+    <div id="applist" class="list"></div>
+  </div>
+
+  <!-- 桌面壁纸 -->
+  <div class="card sec" id="sec-wp">
+    <div class="wp-group">
+      <div class="wp-label">每日 Bing 壁纸</div>
+      <div class="wp-grid2">
+        <button class="btn" onclick="wpBing()">随机模式</button>
+        <button class="btn ghost" onclick="wpNext()">换一张</button>
+      </div>
+    </div>
+    <div class="wp-group">
+      <div class="wp-label">自定义壁纸</div>
+      <button class="btn ghost wide" onclick="document.getElementById('wpfile').click()">从手机上传图片</button>
+      <div class="row" style="margin-top:10px">
+        <input type="text" id="wpurl" placeholder="粘贴图片 URL" style="flex:1;min-width:120px">
+        <button class="btn" onclick="wpUrl()">设为壁纸</button>
+      </div>
+    </div>
+    <input type="file" id="wpfile" accept="image/*" style="display:none">
+    <div id="wpStatus" class="status"></div>
+    <div class="hint">默认随机 Bing 每日高清壁纸（UHD 4K），每 10 分钟自动换一张。上传或指定 URL 会切换为固定的自定义壁纸。</div>
+  </div>
+
+<script>
+  // ===== Tab 切换 =====
+  function showTab(sec, el) {
+    document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+    document.querySelectorAll('.sec').forEach(s => s.classList.remove('active'));
+    if (el) el.classList.add('active');
+    const s = document.getElementById('sec-' + sec);
+    if (s) s.classList.add('active');
+    if (sec === 'files' && !fslist.dataset.loaded) { fslist.dataset.loaded = '1'; lsPath('/sdcard'); }
+    if (sec === 'apps' && !applist.dataset.loaded) { applist.dataset.loaded = '1'; loadApps(); }
+  }
+
+  function fmtSize(n) { if (n < 1024) return n + ' B'; if (n < 1048576) return (n / 1024).toFixed(1) + ' KB'; return (n / 1048576).toFixed(1) + ' MB'; }
+  function jsq(s) { return String(s).replace(/\\/g, '\\\\').replace(/'/g, "\\'"); }
+  function escHtml(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
+
+  // ===== 执行命令 =====
+  const out = document.getElementById('out');
+  const cmdStatus = document.getElementById('cmdStatus');
+  async function runCmd() {
+    const cmd = document.getElementById('cmd').value.trim();
+    if (!cmd) { cmdStatus.className = 'status err'; cmdStatus.textContent = '请输入命令'; return; }
+    cmdStatus.className = 'status'; cmdStatus.textContent = '执行中…';
+    try {
+      const r = await fetch('/exec', { method: 'POST', headers: { 'Content-Type': 'text/plain; charset=utf-8' }, body: cmd });
+      const j = await r.json();
+      if (j.error) { cmdStatus.className = 'status err'; cmdStatus.textContent = '错误：' + j.error; return; }
+      cmdStatus.className = 'status ' + (j.ok ? 'ok' : 'err');
+      cmdStatus.textContent = 'exit ' + j.code;
+      out.textContent = (out.textContent ? out.textContent + '\n' : '') + '$ ' + j.cmd + '\n' + (j.out || '(无输出)');
+      out.scrollTop = out.scrollHeight;
+    } catch (e) { cmdStatus.className = 'status err'; cmdStatus.textContent = '请求失败：' + e; }
+  }
+  document.getElementById('cmd').addEventListener('keydown', (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); runCmd(); }
+  });
+  const QUICK = [
+    ['系统版本', 'getprop ro.build.version.release'],
+    ['已装应用', 'pm list packages -3'],
+    ['当前界面', 'dumpsys window | grep mCurrentFocus'],
+    ['内存', 'cat /proc/meminfo | head -3'],
+    ['IP', 'ip addr | grep "inet "']
+  ];
+  (function () {
+    const box = document.getElementById('quick');
+    QUICK.forEach(([label, c]) => {
+      const b = document.createElement('button');
+      b.textContent = label;
+      b.onclick = () => { document.getElementById('cmd').value = c; };
+      box.appendChild(b);
+    });
+  })();
+
+  // ===== 文件浏览 / 上传 / 下载 / 删除 =====
+  const fslist = document.getElementById('fslist');
+  const fsStatus = document.getElementById('fsStatus');
+  let curPath = '/sdcard';
+  async function lsPath(p) {
+    fsStatus.className = 'status'; fsStatus.textContent = '读取中…';
+    try {
+      const r = await fetch('/ls?path=' + encodeURIComponent(p));
+      const j = await r.json();
+      if (!j.ok) { fsStatus.className = 'status err'; fsStatus.textContent = j.error || '读取失败'; return; }
+      curPath = j.path;
+      document.getElementById('fpath').value = j.path;
+      fsStatus.className = 'status'; fsStatus.textContent = j.entries.length + ' 项';
+      const base = j.path.endsWith('/') ? j.path : j.path + '/';
+      let html = '';
+      if (j.parent) html += '<div class="item"><span class="nm dirrow" style="cursor:pointer" onclick="lsPath(\'' + jsq(j.parent) + '\')"><b>📁 ..</b></span></div>';
+      j.entries.forEach(e => {
+        const full = base + e.name;
+        if (e.dir) {
+          html += '<div class="item"><span class="nm" style="cursor:pointer" onclick="lsPath(\'' + jsq(full) + '\')"><b>📁 ' + escHtml(e.name) + '</b></span>'
+                + '<button class="mini del" onclick="rmPath(\'' + jsq(full) + '\')">删除</button></div>';
+        } else {
+          html += '<div class="item"><span class="nm">📄 ' + escHtml(e.name) + '</span><span class="sz">' + fmtSize(e.size) + '</span>'
+                + '<button class="mini" onclick="dlFile(\'' + jsq(full) + '\',\'' + jsq(e.name) + '\')">下载</button>'
+                + '<button class="mini del" onclick="rmPath(\'' + jsq(full) + '\')">删除</button></div>';
+        }
+      });
+      fslist.innerHTML = html;
+    } catch (e) { fsStatus.className = 'status err'; fsStatus.textContent = '请求失败：' + e; }
+  }
+  async function rmPath(p) {
+    if (!confirm('删除？\n' + p + '\n（目录会连同内容一起删除，不可恢复）')) return;
+    try {
+      const r = await fetch('/rm?path=' + encodeURIComponent(p));
+      const j = await r.json();
+      if (j.ok) { fsStatus.className = 'status ok'; fsStatus.textContent = '已删除'; lsPath(curPath); }
+      else { fsStatus.className = 'status err'; fsStatus.textContent = '删除失败：' + (j.error || ''); }
+    } catch (e) { fsStatus.className = 'status err'; fsStatus.textContent = '请求失败：' + e; }
+  }
+  // 下载：用隐藏 <a download> 触发浏览器下载，避免整页跳转导致遥控页无法回退
+  function dlFile(p, name) {
+    const a = document.createElement('a');
+    a.href = '/download?path=' + encodeURIComponent(p);
+    a.download = name || '';
+    a.rel = 'noopener';
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(function () { a.remove(); }, 0);
+  }
+  document.getElementById('upfile').addEventListener('change', function () {
+    const f = this.files && this.files[0];
+    this.value = '';
+    if (!f) return;
+    const dest = (curPath.endsWith('/') ? curPath : curPath + '/') + f.name;
+    fsStatus.className = 'status'; fsStatus.textContent = '上传中 0%';
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', '/put?path=' + encodeURIComponent(dest));
+    xhr.upload.onprogress = (e) => { if (e.lengthComputable) fsStatus.textContent = '上传中 ' + Math.floor(e.loaded / e.total * 100) + '%'; };
+    xhr.onload = () => {
+      let j = null; try { j = JSON.parse(xhr.responseText); } catch (e) {}
+      if (j && j.ok) { fsStatus.className = 'status ok'; fsStatus.textContent = '✓ 已上传 ' + f.name; lsPath(curPath); }
+      else { fsStatus.className = 'status err'; fsStatus.textContent = '上传失败：' + ((j && j.error) || ('HTTP ' + xhr.status)); }
+    };
+    xhr.onerror = () => { fsStatus.className = 'status err'; fsStatus.textContent = '上传失败（网络中断）'; };
+    xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+    xhr.send(f);
+  });
+
+  // ===== 应用列表 / 卸载 =====
+  const applist = document.getElementById('applist');
+  const appStatus = document.getElementById('appStatus');
+  async function loadApps() {
+    appStatus.className = 'status'; appStatus.textContent = '读取中…';
+    try {
+      const r = await fetch('/apps'); const j = await r.json();
+      if (!j.ok) { appStatus.className = 'status err'; appStatus.textContent = '读取失败'; return; }
+      appStatus.textContent = j.apps.length + ' 个';
+      applist.innerHTML = j.apps.map(a =>
+        '<div class="item"><span class="nm">' + escHtml(a.label) + '<br><span class="sub">' + escHtml(a.pkg) + '</span></span>'
+        + '<button class="mini" onclick="openApp(\'' + jsq(a.pkg) + '\')">打开</button>'
+        + '<button class="mini" onclick="toggleTray(\'' + jsq(a.pkg) + '\',' + (a.hidden ? 'false' : 'true') + ')">' + (a.hidden ? '显示' : '隐藏') + '</button>'
+        + (a.self
+            ? '<button class="mini del" disabled style="opacity:.4;cursor:not-allowed" title="本应用不可卸载">卸载</button>'
+            : '<button class="mini del" onclick="uninstallApp(\'' + jsq(a.pkg) + '\')">卸载</button>')
+        + '</div>').join('');
+    } catch (e) { appStatus.className = 'status err'; appStatus.textContent = '请求失败：' + e; }
+  }
+  async function openApp(pkg) {
+    appStatus.className = 'status'; appStatus.textContent = '打开中…';
+    try {
+      const r = await fetch('/launchapp?pkg=' + encodeURIComponent(pkg)); const j = await r.json();
+      appStatus.className = 'status ' + (j.ok ? 'ok' : 'err');
+      appStatus.textContent = j.ok ? '✓ 已在电视上打开' : ('失败：' + (j.error || ''));
+    } catch (e) { appStatus.className = 'status err'; appStatus.textContent = '请求失败：' + e; }
+  }
+  async function toggleTray(pkg, hide) {
+    try {
+      const r = await fetch('/apptray?pkg=' + encodeURIComponent(pkg) + '&hide=' + hide); const j = await r.json();
+      if (j.ok) { appStatus.className = 'status ok'; appStatus.textContent = hide ? '✓ 已从桌面隐藏' : '✓ 已在桌面显示'; loadApps(); }
+      else { appStatus.className = 'status err'; appStatus.textContent = '失败：' + (j.error || ''); }
+    } catch (e) { appStatus.className = 'status err'; appStatus.textContent = '请求失败：' + e; }
+  }
+  async function uninstallApp(pkg) {
+    if (!confirm('卸载 ' + pkg + ' ？\n将在电视上弹出确认框。')) return;
+    try {
+      const r = await fetch('/uninstall?pkg=' + encodeURIComponent(pkg));
+      const j = await r.json();
+      appStatus.className = 'status ' + (j.ok ? 'ok' : 'err');
+      appStatus.textContent = j.ok ? (j.note || '已弹出卸载确认') : ('失败：' + (j.error || ''));
+      // 用户在电视上确认后无回调，在接下来 10s 内轮询刷新列表
+      if (j.ok) { let n = 0; const t = setInterval(() => { loadApps(); if (++n >= 4) clearInterval(t); }, 2500); }
+    } catch (e) { appStatus.className = 'status err'; appStatus.textContent = '请求失败：' + e; }
+  }
+
+  // ===== 上传安装 APK =====
+  const apk = document.getElementById('apk');
+  const upStatus = document.getElementById('upStatus');
+  apk.addEventListener('change', function () {
+    const f = this.files && this.files[0];
+    this.value = '';
+    if (!f) return;
+    upStatus.className = 'status'; upStatus.textContent = '上传中 0%';
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', '/upload?name=' + encodeURIComponent(f.name));
+    xhr.upload.onprogress = (e) => { if (e.lengthComputable) upStatus.textContent = '上传中 ' + Math.floor(e.loaded / e.total * 100) + '%'; };
+    xhr.onload = () => {
+      let j = null; try { j = JSON.parse(xhr.responseText); } catch (e) {}
+      if (j && j.ok) { upStatus.className = 'status ok'; upStatus.textContent = '✓ ' + (j.note || '已触发安装') + '（' + j.bytes + ' 字节）'; }
+      else { upStatus.className = 'status err'; upStatus.textContent = '失败：' + ((j && j.error) || ('HTTP ' + xhr.status)); }
+    };
+    xhr.onerror = () => { upStatus.className = 'status err'; upStatus.textContent = '上传失败（网络中断）'; };
+    xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+    xhr.send(f);
+  });
+  // ===== 壁纸 =====
+  const wpStatus = document.getElementById('wpStatus');
+  async function wpPost(u) {
+    wpStatus.className = 'status'; wpStatus.textContent = '处理中…';
+    try {
+      const r = await fetch(u, { method: 'POST' });
+      const j = await r.json();
+      wpStatus.className = 'status ' + (j.ok ? 'ok' : 'err');
+      wpStatus.textContent = j.ok ? ('✓ 已应用（模式：' + j.mode + '）') : ('失败：' + (j.error || ''));
+    } catch (e) { wpStatus.className = 'status err'; wpStatus.textContent = '请求失败：' + e; }
+  }
+  function wpNext() { wpPost('/wallpaper?action=next'); }
+  function wpBing() { wpPost('/wallpaper?mode=bing'); }
+  function wpUrl() {
+    const u = document.getElementById('wpurl').value.trim();
+    if (!u) { wpStatus.className = 'status err'; wpStatus.textContent = '请输入图片 URL'; return; }
+    wpPost('/wallpaper?url=' + encodeURIComponent(u));
+  }
+  document.getElementById('wpfile').addEventListener('change', function () {
+    const f = this.files && this.files[0];
+    this.value = '';
+    if (!f) return;
+    wpStatus.className = 'status'; wpStatus.textContent = '上传中 0%';
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', '/wallpaper');
+    xhr.upload.onprogress = (e) => { if (e.lengthComputable) wpStatus.textContent = '上传中 ' + Math.floor(e.loaded / e.total * 100) + '%'; };
+    xhr.onload = () => {
+      let j = null; try { j = JSON.parse(xhr.responseText); } catch (e) {}
+      if (j && j.ok) { wpStatus.className = 'status ok'; wpStatus.textContent = '✓ 已设为自定义壁纸'; }
+      else { wpStatus.className = 'status err'; wpStatus.textContent = '失败：' + ((j && j.error) || ('HTTP ' + xhr.status)); }
+    };
+    xhr.onerror = () => { wpStatus.className = 'status err'; wpStatus.textContent = '上传失败（网络中断）'; };
+    xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+    xhr.send(f);
+  });
+</script>
+</body>
+</html>
