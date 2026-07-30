@@ -100,6 +100,16 @@
     margin-bottom: 10px; letter-spacing: .3px; }
   .wp-grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
   .btn.wide { width: 100%; }
+  /* 轮播图缩略图网格：16:9 封面裁剪 + 右上角删除角标 */
+  .wp-thumbs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 12px; }
+  .wp-thumb { position: relative; border-radius: 10px; overflow: hidden;
+    background: #0b0b10; border: 1px solid #2c2c38; }
+  .wp-thumb::before { content: ''; display: block; padding-top: 56.25%; }
+  .wp-thumb img { position: absolute; left: 0; top: 0; width: 100%; height: 100%;
+    object-fit: cover; }
+  .wp-thumb .rm { position: absolute; top: 4px; right: 4px; width: 24px; height: 24px;
+    border: none; border-radius: 50%; background: rgba(0,0,0,.65); color: #ff8a8a;
+    font-size: 13px; line-height: 24px; padding: 0; cursor: pointer; }
 </style>
 </head>
 <body>
@@ -156,21 +166,25 @@
     <div class="wp-group">
       <div class="wp-label">每日 Bing 壁纸</div>
       <div class="wp-grid2">
-        <button class="btn" onclick="wpBing()">随机模式</button>
+        <button class="btn" id="wpBingBtn" onclick="wpBing()">Bing 模式</button>
         <button class="btn ghost" onclick="wpNext()">换一张</button>
       </div>
     </div>
     <div class="wp-group">
-      <div class="wp-label">自定义壁纸</div>
-      <button class="btn ghost wide" onclick="document.getElementById('wpfile').click()">从手机上传图片</button>
+      <div class="wp-label">多图轮播<span id="wpCount"></span></div>
+      <div class="wp-grid2">
+        <button class="btn ghost" id="wpCustomBtn" onclick="wpCustom()">轮播模式</button>
+        <button class="btn ghost" onclick="document.getElementById('wpfile').click()">添加图片</button>
+      </div>
+      <div id="wpThumbs" class="wp-thumbs"></div>
       <div class="row" style="margin-top:10px">
-        <input type="text" id="wpurl" placeholder="粘贴图片 URL" style="flex:1;min-width:120px">
-        <button class="btn" onclick="wpUrl()">设为壁纸</button>
+        <input type="text" id="wpurl" placeholder="粘贴图片 URL 添加" style="flex:1;min-width:120px">
+        <button class="btn" onclick="wpUrl()">添加</button>
       </div>
     </div>
-    <input type="file" id="wpfile" accept="image/*" style="display:none">
+    <input type="file" id="wpfile" accept="image/*" multiple style="display:none">
     <div id="wpStatus" class="status"></div>
-    <div class="hint">默认随机 Bing 每日高清壁纸（UHD 4K），每 10 分钟自动换一张。上传或指定 URL 会切换为固定的自定义壁纸。</div>
+    <div class="hint">Bing 模式：每日高清壁纸（UHD 4K）随机轮播。多图轮播：上传多张图片按顺序循环展示。两种模式均每 10 分钟自动换一张；添加图片后自动切到轮播模式。</div>
   </div>
 
 <script>
@@ -183,6 +197,7 @@
     if (s) s.classList.add('active');
     if (sec === 'files' && !fslist.dataset.loaded) { fslist.dataset.loaded = '1'; lsPath('/sdcard'); }
     if (sec === 'apps' && !applist.dataset.loaded) { applist.dataset.loaded = '1'; loadApps(); }
+    if (sec === 'wp' && !wpThumbs.dataset.loaded) { wpThumbs.dataset.loaded = '1'; wpLoad(); }
   }
 
   function fmtSize(n) { if (n < 1024) return n + ' B'; if (n < 1048576) return (n / 1024).toFixed(1) + ' KB'; return (n / 1048576).toFixed(1) + ' MB'; }
@@ -362,39 +377,75 @@
   });
   // ===== 壁纸 =====
   const wpStatus = document.getElementById('wpStatus');
-  async function wpPost(u) {
+  const wpThumbs = document.getElementById('wpThumbs');
+  // 拉取状态：当前模式高亮 + 轮播图缩略图网格
+  async function wpLoad() {
+    try {
+      const r = await fetch('/wallpaper');
+      const j = await r.json();
+      if (j && j.ok) renderWp(j);
+    } catch (e) {}
+  }
+  function renderWp(j) {
+    document.getElementById('wpBingBtn').className = 'btn' + (j.mode === 'bing' ? '' : ' ghost');
+    document.getElementById('wpCustomBtn').className = 'btn' + (j.mode === 'custom' ? '' : ' ghost');
+    document.getElementById('wpCount').textContent = j.count ? '（' + j.count + ' 张）' : '';
+    wpThumbs.innerHTML = (j.images || []).map(im =>
+      '<div class="wp-thumb"><img src="/wallpaper?img=' + encodeURIComponent(im.name) + '" loading="lazy" alt="">'
+      + '<button class="rm" title="删除" onclick="wpDel(\'' + jsq(im.name) + '\')">✕</button></div>').join('')
+      || '<div class="hint" style="grid-column:1/-1;margin:0">还没有图片，点「添加图片」上传</div>';
+  }
+  async function wpPost(u, okMsg) {
     wpStatus.className = 'status'; wpStatus.textContent = '处理中…';
     try {
       const r = await fetch(u, { method: 'POST' });
       const j = await r.json();
       wpStatus.className = 'status ' + (j.ok ? 'ok' : 'err');
-      wpStatus.textContent = j.ok ? ('✓ 已应用（模式：' + j.mode + '）') : ('失败：' + (j.error || ''));
+      wpStatus.textContent = j.ok ? (okMsg || ('✓ 已应用（模式：' + (j.mode === 'custom' ? '多图轮播' : 'Bing') + '）')) : ('失败：' + (j.error || ''));
+      wpLoad();
     } catch (e) { wpStatus.className = 'status err'; wpStatus.textContent = '请求失败：' + e; }
   }
-  function wpNext() { wpPost('/wallpaper?action=next'); }
+  function wpNext() { wpPost('/wallpaper?action=next', '✓ 已换下一张'); }
   function wpBing() { wpPost('/wallpaper?mode=bing'); }
+  function wpCustom() { wpPost('/wallpaper?mode=custom'); }
+  function wpDel(n) {
+    if (!confirm('删除这张轮播图？')) return;
+    wpPost('/wallpaper?del=' + encodeURIComponent(n), '✓ 已删除');
+  }
   function wpUrl() {
     const u = document.getElementById('wpurl').value.trim();
     if (!u) { wpStatus.className = 'status err'; wpStatus.textContent = '请输入图片 URL'; return; }
-    wpPost('/wallpaper?url=' + encodeURIComponent(u));
+    document.getElementById('wpurl').value = '';
+    wpPost('/wallpaper?url=' + encodeURIComponent(u), '✓ 已添加到轮播');
   }
+  // 支持一次选多张，逐张顺序上传（服务端逐张裁剪入库）
   document.getElementById('wpfile').addEventListener('change', function () {
-    const f = this.files && this.files[0];
+    const files = Array.prototype.slice.call(this.files || []);
     this.value = '';
-    if (!f) return;
-    wpStatus.className = 'status'; wpStatus.textContent = '上传中 0%';
+    if (!files.length) return;
+    uploadWpSeq(files, 0);
+  });
+  function uploadWpSeq(files, i) {
+    if (i >= files.length) {
+      wpStatus.className = 'status ok';
+      wpStatus.textContent = '✓ 已添加 ' + files.length + ' 张，轮播模式已开启';
+      wpLoad();
+      return;
+    }
+    const f = files[i], tag = '上传中 ' + (i + 1) + '/' + files.length;
+    wpStatus.className = 'status'; wpStatus.textContent = tag + ' · 0%';
     const xhr = new XMLHttpRequest();
     xhr.open('POST', '/wallpaper');
-    xhr.upload.onprogress = (e) => { if (e.lengthComputable) wpStatus.textContent = '上传中 ' + Math.floor(e.loaded / e.total * 100) + '%'; };
+    xhr.upload.onprogress = (e) => { if (e.lengthComputable) wpStatus.textContent = tag + ' · ' + Math.floor(e.loaded / e.total * 100) + '%'; };
     xhr.onload = () => {
       let j = null; try { j = JSON.parse(xhr.responseText); } catch (e) {}
-      if (j && j.ok) { wpStatus.className = 'status ok'; wpStatus.textContent = '✓ 已设为自定义壁纸'; }
-      else { wpStatus.className = 'status err'; wpStatus.textContent = '失败：' + ((j && j.error) || ('HTTP ' + xhr.status)); }
+      if (j && j.ok) { wpLoad(); uploadWpSeq(files, i + 1); }
+      else { wpStatus.className = 'status err'; wpStatus.textContent = '第 ' + (i + 1) + ' 张上传失败：' + ((j && j.error) || ('HTTP ' + xhr.status)); wpLoad(); }
     };
     xhr.onerror = () => { wpStatus.className = 'status err'; wpStatus.textContent = '上传失败（网络中断）'; };
     xhr.setRequestHeader('Content-Type', 'application/octet-stream');
     xhr.send(f);
-  });
+  }
 </script>
 </body>
 </html>

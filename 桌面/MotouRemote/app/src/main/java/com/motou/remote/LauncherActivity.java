@@ -50,7 +50,7 @@ import java.util.regex.Pattern;
 
 /**
  * TV 桌面启动器（HOME）：注册为系统桌面，开机必被拉起，从而顺带保活常驻遥控服务。
- * 界面：Bing 每日壁纸背景 + 左上角大号时间/日期/天气 + 底部一排可左右切换的圆角应用磁贴。
+ * 界面：Bing 每日壁纸/自定义多图轮播背景 + 左上角大号时间/日期/天气 + 底部一排可左右切换的圆角应用磁贴。
  * 无第三方依赖，全部用 Android 框架 API 手写以适配 YunOS 4.4(API19)。
  */
 public class LauncherActivity extends Activity {
@@ -66,12 +66,12 @@ public class LauncherActivity extends Activity {
     private BroadcastReceiver wpReceiver;
     private BroadcastReceiver appsReceiver;
     private final Random rnd = new Random();
-    private static final long WP_INTERVAL_MS = 10 * 60 * 1000L; // 10 分钟随机刷新
+    private static final long WP_INTERVAL_MS = 10 * 60 * 1000L; // 10 分钟自动切换
 
-    /** 每 10 分钟随机换一张 Bing（仅 bing 模式）。 */
+    /** 每 10 分钟自动切换：bing 随机换一张；custom 多图按序轮播。 */
     private final Runnable wpRotate = new Runnable() {
         public void run() {
-            if ("bing".equals(Wallpaper.mode(LauncherActivity.this))) applyWallpaper();
+            advanceWallpaper();
             ui.postDelayed(this, WP_INTERVAL_MS);
         }
     };
@@ -345,7 +345,11 @@ public class LauncherActivity extends Activity {
         }
         if (wpReceiver == null) {
             wpReceiver = new BroadcastReceiver() {
-                public void onReceive(Context c, Intent i) { applyWallpaper(); }
+                public void onReceive(Context c, Intent i) {
+                    // next=前进一张（bing 随机 / custom 轮播下一张）；reload=重载当前模式
+                    if ("next".equals(i.getStringExtra(Wallpaper.EXTRA_OP))) advanceWallpaper();
+                    else applyWallpaper();
+                }
             };
             registerReceiver(wpReceiver, new IntentFilter(Wallpaper.ACTION_CHANGED));
         }
@@ -392,18 +396,33 @@ public class LauncherActivity extends Activity {
 
     // ------------------------------------------------------------ wallpaper
 
-    /** 按当前模式应用壁纸：custom=用户图片；bing=随机一张已缓存/新下载的 Bing UHD。 */
+    /** 按当前模式应用壁纸（不前进轮播）：custom=当前轮播图；bing=随机一张 Bing UHD。 */
     private void applyWallpaper() {
         new Thread(() -> {
             try {
                 if ("custom".equals(Wallpaper.mode(this))) {
-                    File f = Wallpaper.customFile(this);
-                    if (f.exists() && f.length() > 1024) { setBg(f); return; }
+                    File f = Wallpaper.currentCustom(this);
+                    if (f != null && f.length() > 1024) { setBg(f); return; }
                 }
                 showRandomBing();
             } catch (Throwable t) {
                 // 网络/解码失败时保持当前背景
                 Log.w(RemoteService.TAG, "wallpaper apply failed", t);
+            }
+        }, "launcher-wallpaper").start();
+    }
+
+    /** 前进一张：custom=轮播下一张（持久化下标）；bing=随机换一张。 */
+    private void advanceWallpaper() {
+        new Thread(() -> {
+            try {
+                if ("custom".equals(Wallpaper.mode(this))) {
+                    File f = Wallpaper.nextCustom(this);
+                    if (f != null && f.length() > 1024) { setBg(f); return; }
+                }
+                showRandomBing();
+            } catch (Throwable t) {
+                Log.w(RemoteService.TAG, "wallpaper advance failed", t);
             }
         }, "launcher-wallpaper").start();
     }

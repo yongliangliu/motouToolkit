@@ -16,7 +16,7 @@ import java.util.Set;
 
 /**
  * 壁纸共享状态：启动器（显示）与 HTTP 服务（遥控端设置）同进程共用。
- * 模式 bing=随机 Bing UHD 每 10 分钟刷新；custom=遥控端手动上传/指定的图片。
+ * 模式 bing=随机 Bing UHD 每 10 分钟刷新；custom=遥控端上传/指定的多张图片按序轮播。
  * 设置变更后通过内部广播即时通知启动器刷新。
  */
 class Wallpaper {
@@ -25,6 +25,7 @@ class Wallpaper {
     static final String K_MODE = "wp_mode";          // "bing" | "custom"
     static final String K_BING_DAY = "wp_bing_day";  // yyyyMMdd，元数据当日缓存标记
     static final String K_BING_URLS = "wp_bing_urls"; // 换行分隔的 urlbase 列表
+    static final String K_CUSTOM_IDX = "wp_custom_idx"; // 多图轮播当前下标
     static final String K_HIDDEN = "hidden_pkgs";    // 逗号分隔：不在桌面托盘显示的包名
     static final String K_HOME_GUARD = "home_guard"; // 接管桌面：homeshell 前台时自动切回魔投桌面（默认开）
 
@@ -53,12 +54,57 @@ class Wallpaper {
         prefs(c).edit().putBoolean(K_HOME_GUARD, on).apply();
     }
 
+    /** 旧版单张自定义壁纸文件（仅用于向多图目录迁移）。 */
     static File customFile(Context c) {
         return new File(c.getFilesDir(), "wp_custom.jpg");
     }
 
+    /** 多图轮播壁纸目录（filesDir/wallpapers）。 */
+    static File customDir(Context c) {
+        File d = new File(c.getFilesDir(), "wallpapers");
+        if (!d.exists()) d.mkdirs();
+        return d;
+    }
+
+    /** 列出全部轮播图片（按文件名即添加顺序）；顺带把旧版单张 wp_custom.jpg 迁移进目录。 */
+    static File[] listCustom(Context c) {
+        File legacy = customFile(c);
+        if (legacy.exists() && legacy.length() > 0) legacy.renameTo(newCustomFile(c));
+        File[] fs = customDir(c).listFiles(f -> f.isFile() && f.getName().endsWith(".jpg"));
+        if (fs == null) fs = new File[0];
+        java.util.Arrays.sort(fs, (a, b) -> a.getName().compareTo(b.getName()));
+        return fs;
+    }
+
+    /** 分配一个新轮播图片文件（毫秒时间戳命名，按名排序即按添加顺序轮播）。 */
+    static File newCustomFile(Context c) {
+        File d = customDir(c);
+        long t = System.currentTimeMillis();
+        File f = new File(d, "wp_" + t + ".jpg");
+        while (f.exists()) f = new File(d, "wp_" + (++t) + ".jpg");
+        return f;
+    }
+
     static File bingFile(Context c, int i) {
         return new File(c.getFilesDir(), "bing_" + i + ".jpg");
+    }
+
+    /** 轮播前进一步：返回下一张自定义图片并持久化下标；无图时返回 null。 */
+    static File nextCustom(Context c) {
+        File[] fs = listCustom(c);
+        if (fs.length == 0) return null;
+        int i = (prefs(c).getInt(K_CUSTOM_IDX, -1) + 1) % fs.length;
+        prefs(c).edit().putInt(K_CUSTOM_IDX, i).apply();
+        return fs[i];
+    }
+
+    /** 当前轮播位置的图片（不前进）；无图时返回 null。 */
+    static File currentCustom(Context c) {
+        File[] fs = listCustom(c);
+        if (fs.length == 0) return null;
+        int i = prefs(c).getInt(K_CUSTOM_IDX, 0);
+        if (i < 0 || i >= fs.length) i = 0;
+        return fs[i];
     }
 
     /** 通知启动器刷新壁纸（op=reload 重载当前模式，op=next 换下一张随机 Bing）。 */
