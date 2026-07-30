@@ -85,10 +85,10 @@ public class LauncherActivity extends Activity {
         RemoteService.startSelf(this);
 
         buildUi();
-        loadApps();
         updateClock();
         applyWallpaper();
         loadWeatherAsync();
+        // loadApps() 放在 onResume：每次回到前台都刷新，及时剔除已卸载应用
     }
 
     // ------------------------------------------------------------------ UI
@@ -368,6 +368,9 @@ public class LauncherActivity extends Activity {
         }
         ui.removeCallbacks(wpRotate);
         ui.postDelayed(wpRotate, WP_INTERVAL_MS);
+        // 每次回到前台重新加载托盘：卸载确认框期间 onPause 会注销包变更接收器，
+        // 收不到 ACTION_PACKAGE_REMOVED，故回前台时主动刷新以剔除已卸载应用。
+        loadApps();
     }
 
     @Override
