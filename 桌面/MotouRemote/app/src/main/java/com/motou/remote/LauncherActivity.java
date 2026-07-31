@@ -12,6 +12,9 @@ import android.text.TextUtils;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.Rect;
+import android.graphics.Typeface;
 import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
@@ -56,23 +59,42 @@ import java.util.regex.Pattern;
 public class LauncherActivity extends Activity {
 
     private final Handler ui = new Handler(Looper.getMainLooper());
-    private TextView timeView, dateView, weatherView;
+    private ClockView timeView;
+    private TextView dateView, weatherView, forecastView;
     private LinearLayout appRow;
     private View wallpaperOverlay;
     private ImageView wallpaperView;
     private FrameLayout root;
+    private HorizontalScrollView tray; // 应用托盘容器：无遥控输入超时后自动隐藏（时间/天气不受影响）
 
     private BroadcastReceiver timeTick;
     private BroadcastReceiver wpReceiver;
     private BroadcastReceiver appsReceiver;
     private final Random rnd = new Random();
-    private static final long WP_INTERVAL_MS = 10 * 60 * 1000L; // 10 分钟自动切换
+    private static final long WP_INTERVAL_MS = 2 * 60 * 1000L; // 活跃态：2 分钟切一张
+    private static final long WP_INTERVAL_IDLE_MS = 30 * 1000L; // 托盘隐藏的空闲态：30 秒切一张
+    private static final long TRAY_IDLE_MS = 2 * 60 * 1000L;   // 2 分钟无遥控输入则隐藏托盘
 
-    /** 每 10 分钟自动切换：bing 随机换一张；custom 多图按序轮播。 */
+    /** 每 N 分/秒自动切换：bing 随机换一张；custom 多图按序轮播；间隔按托盘是否隐藏动态取值。 */
     private final Runnable wpRotate = new Runnable() {
         public void run() {
             advanceWallpaper();
-            ui.postDelayed(this, WP_INTERVAL_MS);
+            ui.postDelayed(this, wpInterval());
+        }
+    };
+
+    /** 空闲到点：隐藏应用托盘（保留时间/天气），下次遥控输入时重现。 */
+    private final Runnable trayHide = new Runnable() {
+        public void run() { setTrayVisible(false); }
+    };
+
+    private static final long WEATHER_REFRESH_MS = 30 * 60 * 1000L; // 每 30 分钟刷新天气（兼顾出口 IP 变化）
+
+    /** 定时刷新天气：立即拉一次，之后每 30 分钟一次。 */
+    private final Runnable weatherTick = new Runnable() {
+        public void run() {
+            loadWeatherAsync();
+            ui.postDelayed(this, WEATHER_REFRESH_MS);
         }
     };
 
@@ -87,8 +109,7 @@ public class LauncherActivity extends Activity {
         buildUi();
         updateClock();
         applyWallpaper();
-        loadWeatherAsync();
-        // loadApps() 放在 onResume：每次回到前台都刷新，及时剔除已卸载应用
+        // 天气与托盘均在 onResume 驱动（天气：weatherTick 定时刷新；应用：每次回前台 loadApps）
     }
 
     // ------------------------------------------------------------------ UI
@@ -96,6 +117,86 @@ public class LauncherActivity extends Activity {
     private int dp(float v) {
         return (int) TypedValue.applyDimension(
                 TypedValue.COMPLEX_UNIT_DIP, v, getResources().getDisplayMetrics());
+    }
+
+    /**
+     * 用字形的实际边界绘制大号时间。
+     *
+     * 部分 YunOS 4.4 系统字体的 FontMetrics 与实际粗体字形不一致：
+     * TextView 关闭 font padding 后会把数字上半部分裁掉，打开后又会留下很大的下方空白。
+     * 这里使用 getTextBounds 计算真实字形高度，同时为阴影留足空间，
+     * 既不裁字也不依赖该设备有问题的字体指标。
+     */
+    private final class ClockView extends View {
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.SUBPIXEL_TEXT_FLAG);
+        private final Rect glyphBounds = new Rect();
+        private final Rect textBounds = new Rect();
+        private String text = "--:--";
+        private float shadowRadius;
+        private float shadowDy;
+
+        ClockView(Context context) {
+            super(context);
+            paint.setColor(Color.WHITE);
+            paint.setTypeface(Typeface.DEFAULT_BOLD);
+            setContentDescription(text);
+        }
+
+        void setTextSizeSp(float size) {
+            paint.setTextSize(TypedValue.applyDimension(
+                    TypedValue.COMPLEX_UNIT_SP, size, getResources().getDisplayMetrics()));
+            requestLayout();
+        }
+
+        void setClockShadow(float radius, float dy, int color) {
+            shadowRadius = radius;
+            shadowDy = dy;
+            paint.setShadowLayer(radius, 0, dy, color);
+            requestLayout();
+        }
+
+        void setText(String value) {
+            if (value == null) value = "";
+            if (value.equals(text)) return;
+            text = value;
+            setContentDescription(value);
+            requestLayout();
+            invalidate();
+        }
+
+        private void updateGlyphBounds() {
+            // 包含所有可能出现的时间字符，保证分钟跳变时高度和基线不抖动。
+            paint.getTextBounds("0123456789:", 0, 11, glyphBounds);
+        }
+
+        @Override
+        protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+            updateGlyphBounds();
+            // 这台 YunOS 的字体 advance width 同样会小于实际粗体字形，
+            // 因此宽度同时取 measureText 与 getTextBounds 的较大值，并留出安全边距。
+            paint.getTextBounds(text, 0, text.length(), textBounds);
+            int safety = dp(10);
+            int left = (int) Math.ceil(shadowRadius) + safety + Math.max(0, -textBounds.left);
+            int right = (int) Math.ceil(shadowRadius) + safety;
+            int top = (int) Math.ceil(shadowRadius + Math.max(0, -shadowDy));
+            int bottom = (int) Math.ceil(shadowRadius + Math.max(0, shadowDy));
+            float textWidth = Math.max(paint.measureText("00:00"), paint.measureText(text));
+            int glyphRight = Math.max((int) Math.ceil(textWidth), textBounds.right);
+            int desiredWidth = left + glyphRight + right;
+            int desiredHeight = top + glyphBounds.height() + bottom;
+            setMeasuredDimension(resolveSize(desiredWidth, widthMeasureSpec),
+                    resolveSize(desiredHeight, heightMeasureSpec));
+        }
+
+        @Override
+        protected void onDraw(android.graphics.Canvas canvas) {
+            super.onDraw(canvas);
+            updateGlyphBounds();
+            paint.getTextBounds(text, 0, text.length(), textBounds);
+            float x = (float) Math.ceil(shadowRadius) + dp(10) + Math.max(0, -textBounds.left);
+            float top = (float) Math.ceil(shadowRadius + Math.max(0, -shadowDy));
+            canvas.drawText(text, x, top - glyphBounds.top, paint);
+        }
     }
 
     private void buildUi() {
@@ -125,43 +226,59 @@ public class LauncherActivity extends Activity {
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         topLp.gravity = Gravity.TOP | Gravity.START;
         topLp.leftMargin = dp(44);
-        topLp.topMargin = dp(40);
+        // 顶部留约 5% 安全区，防止 TV overscan 裁到时间。
+        topLp.topMargin = dp(48);
         root.addView(topBox, topLp);
 
-        LinearLayout timeRow = new LinearLayout(this);
-        timeRow.setOrientation(LinearLayout.HORIZONTAL);
-        timeRow.setGravity(Gravity.BOTTOM);
-
-        timeView = new TextView(this);
-        timeView.setTextColor(Color.WHITE);
-        timeView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 76);
-        timeView.setTypeface(timeView.getTypeface(), android.graphics.Typeface.BOLD);
-        timeView.setShadowLayer(dp(6), 0, dp(2), 0x99000000);
+        timeView = new ClockView(this);
+        timeView.setTextSizeSp(76);
+        timeView.setClockShadow(dp(6), dp(2), 0x99000000);
         timeView.setText("--:--");
-        timeRow.addView(timeView);
+        topBox.addView(timeView);
 
         weatherView = new TextView(this);
         weatherView.setTextColor(0xFFE6E9F2);
         weatherView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
         weatherView.setShadowLayer(dp(4), 0, dp(1), 0x99000000);
+        weatherView.setIncludeFontPadding(false);
         weatherView.setText("");
-        LinearLayout.LayoutParams wLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        wLp.leftMargin = dp(16);
-        wLp.bottomMargin = dp(16);
-        timeRow.addView(weatherView, wLp);
-
-        topBox.addView(timeRow);
 
         dateView = new TextView(this);
         dateView.setTextColor(0xFFC9CEDD);
         dateView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
         dateView.setShadowLayer(dp(4), 0, dp(1), 0x99000000);
+        dateView.setIncludeFontPadding(false);
         dateView.setText("");
-        topBox.addView(dateView);
+        LinearLayout.LayoutParams dLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        // 与时钟的可见数字左边缘对齐：时钟内部预留了 6dp 阴影 + 10dp 安全区。
+        int infoLeftMargin = dp(16);
+        dLp.leftMargin = infoLeftMargin;
+        dLp.topMargin = dp(10); // 时间与日期间的固定小间距（取代之前字体内边距造成的巨大空隙）
+        topBox.addView(dateView, dLp);
+
+        // 当前天气独立成行，避免大号时间的宽度把体感/湿度挤出屏幕。
+        LinearLayout.LayoutParams wLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        wLp.leftMargin = infoLeftMargin;
+        wLp.topMargin = dp(10);
+        topBox.addView(weatherView, wLp);
+
+        // 当前天气下方：未来 3 天预报（今/明/后 + 最低~最高温 + 状况）
+        forecastView = new TextView(this);
+        forecastView.setTextColor(0xFFC9CEDD);
+        forecastView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+        forecastView.setShadowLayer(dp(4), 0, dp(1), 0x99000000);
+        forecastView.setText("");
+        LinearLayout.LayoutParams fcLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        fcLp.leftMargin = infoLeftMargin;
+        fcLp.topMargin = dp(10);
+        topBox.addView(forecastView, fcLp);
 
         // 底部：应用磁贴横向滚动
         HorizontalScrollView scroller = new HorizontalScrollView(this);
+        tray = scroller; // 记住托盘容器，供空闲自动隐藏/遥控输入重现
         scroller.setHorizontalScrollBarEnabled(false);
         scroller.setClipToPadding(false);
         scroller.setClipChildren(false);
@@ -179,6 +296,7 @@ public class LauncherActivity extends Activity {
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         setContentView(root);
+
     }
 
     // -------------------------------------------------------------- app row
@@ -367,7 +485,13 @@ public class LauncherActivity extends Activity {
             registerReceiver(appsReceiver, pf);
         }
         ui.removeCallbacks(wpRotate);
-        ui.postDelayed(wpRotate, WP_INTERVAL_MS);
+        ui.postDelayed(wpRotate, wpInterval());
+        // 回到前台视为一次交互：确保托盘可见并启动 2 分钟空闲隐藏计时
+        setTrayVisible(true);
+        resetTrayIdle();
+        // 天气：回前台立即拉一次，并持续每 30 分钟刷新
+        ui.removeCallbacks(weatherTick);
+        ui.post(weatherTick);
         // 每次回到前台重新加载托盘：卸载确认框期间 onPause 会注销包变更接收器，
         // 收不到 ACTION_PACKAGE_REMOVED，故回前台时主动刷新以剔除已卸载应用。
         loadApps();
@@ -389,12 +513,54 @@ public class LauncherActivity extends Activity {
             appsReceiver = null;
         }
         ui.removeCallbacks(wpRotate);
+        ui.removeCallbacks(trayHide);
+        ui.removeCallbacks(weatherTick);
     }
 
     /** HOME 桌面：按返回键不退出。 */
     @Override
     public void onBackPressed() {
         // no-op
+    }
+
+    // -------------------------------------------------------------- 托盘空闲
+
+    /** 任意遥控/触摸输入都会经此：先唤出托盘，再复位空闲计时。 */
+    @Override
+    public void onUserInteraction() {
+        super.onUserInteraction();
+        setTrayVisible(true);
+        resetTrayIdle();
+    }
+
+    /** 当前轮播间隔：托盘隐藏（空闲态）30 秒，活跃态 2 分钟。 */
+    private long wpInterval() {
+        return (tray != null && tray.getVisibility() != View.VISIBLE)
+                ? WP_INTERVAL_IDLE_MS : WP_INTERVAL_MS;
+    }
+
+    /** 重置“无输入 2 分钟隐藏托盘”计时。 */
+    private void resetTrayIdle() {
+        ui.removeCallbacks(trayHide);
+        ui.postDelayed(trayHide, TRAY_IDLE_MS);
+    }
+
+    /** 显示/隐藏应用托盘；切换后按新状态重排轮播节奏（隐藏→30 秒，显示→2 分钟）。 */
+    private void setTrayVisible(boolean show) {
+        if (tray == null) return;
+        boolean visible = tray.getVisibility() == View.VISIBLE;
+        if (show == visible) return;
+        if (show) {
+            tray.setVisibility(View.VISIBLE);
+            tray.animate().alpha(1f).setDuration(180).start();
+            if (appRow.getChildCount() > 0) appRow.getChildAt(0).requestFocus();
+        } else {
+            tray.animate().alpha(0f).setDuration(180)
+                    .withEndAction(() -> tray.setVisibility(View.GONE)).start();
+        }
+        // 托盘可见性变化会改变轮播节奏，立即按新间隔重排下一次切换
+        ui.removeCallbacks(wpRotate);
+        ui.postDelayed(wpRotate, wpInterval());
     }
 
     // ------------------------------------------------------------ wallpaper
@@ -509,17 +675,59 @@ public class LauncherActivity extends Activity {
 
     private void loadWeatherAsync() {
         new Thread(() -> {
-            try {
-                // wttr.in 按出口 IP 自动定位，无需 key；lang=zh 返回中文天气
-                String w = httpGet("http://wttr.in/?format=%C+%t&lang=zh", 8000).trim();
-                if (w.length() > 0 && !w.toLowerCase(Locale.US).contains("unknown")
-                        && !w.toLowerCase(Locale.US).contains("html")) {
-                    final String txt = w;
-                    ui.post(() -> weatherView.setText(txt));
+            // 开机后网络/DNS 可能尚未就绪，wttr.in 也偶发限流/超时；
+            // 故失败时退避重试几次，避免一次失败后永远空白。
+            for (int attempt = 0; attempt < 4; attempt++) {
+                try {
+                    // j1 = 完整 JSON（当前天气 + 未来 3 天预报），按出口 IP 自动定位；
+                    // lang=zh-cn 使状况文字为中文（JSON 里键名为 "lang_zh-cn"）。
+                    String json = httpGet("http://wttr.in/?format=j1&lang=zh-cn", 12000);
+                    org.json.JSONObject root = new org.json.JSONObject(json);
+                    org.json.JSONObject cc = root.getJSONArray("current_condition").getJSONObject(0);
+                    String cur = zhDesc(cc) + " " + cc.getString("temp_C") + "° 体感"
+                            + cc.getString("FeelsLikeC") + "° 湿度" + cc.getString("humidity") + "%";
+
+                    org.json.JSONArray days = root.getJSONArray("weather");
+                    StringBuilder fc = new StringBuilder();
+                    int n = Math.min(3, days.length());
+                    for (int i = 0; i < n; i++) {
+                        org.json.JSONObject d = days.getJSONObject(i);
+                        org.json.JSONArray hourly = d.getJSONArray("hourly");
+                        // 取正午时段（index 4 ≈ 12:00）代表当天状况
+                        org.json.JSONObject mid = hourly.getJSONObject(Math.min(4, hourly.length() - 1));
+                        if (i > 0) fc.append('\n');
+                        fc.append(dayLabel(i)).append(' ')
+                          .append(d.getString("mintempC")).append('~')
+                          .append(d.getString("maxtempC")).append("° ")
+                          .append(zhDesc(mid));
+                    }
+                    final String curTxt = cur;
+                    final String fcTxt = fc.toString();
+                    ui.post(() -> { weatherView.setText(curTxt); forecastView.setText(fcTxt); });
+                    Log.i(RemoteService.TAG, "weather ok: " + curTxt + " | " + fcTxt);
+                    return;
+                } catch (Throwable t) {
+                    // 返回非 JSON（限流 HTML/错误页）时 JSONObject 构造会抛异常，归入重试
+                    Log.w(RemoteService.TAG, "weather fetch failed (attempt " + attempt + ")", t);
                 }
-            } catch (Throwable ignore) {
+                try { Thread.sleep(3000L * (attempt + 1)); } catch (InterruptedException e) { return; }
             }
         }, "launcher-weather").start();
+    }
+
+    /** 从 j1 节点取中文天气状况（键 "lang_zh-cn"），缺失时回退英文 weatherDesc。 */
+    private static String zhDesc(org.json.JSONObject node) {
+        try {
+            return node.getJSONArray("lang_zh-cn").getJSONObject(0).getString("value").trim();
+        } catch (Throwable ignore) {
+            try { return node.getJSONArray("weatherDesc").getJSONObject(0).getString("value").trim(); }
+            catch (Throwable e) { return ""; }
+        }
+    }
+
+    /** 预报日期标签：今天/明天/后天。 */
+    private static String dayLabel(int i) {
+        return i == 0 ? "今天" : i == 1 ? "明天" : i == 2 ? "后天" : ("+" + i + "天");
     }
 
     // ------------------------------------------------------------- helpers
