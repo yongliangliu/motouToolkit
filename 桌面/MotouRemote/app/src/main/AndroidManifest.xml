@@ -22,6 +22,7 @@
     <application
         android:allowBackup="true"
         android:label="魔投遥控服务"
+        android:persistent="true"
         android:usesCleartextTraffic="true">
 
         <!-- TV 桌面启动器：注册为系统 HOME，开机必被拉起并保活遥控服务；
@@ -78,6 +79,12 @@
         <!-- AlarmManager 心跳由系统保存：进程被低内存回收后重新拉起常驻服务 -->
         <receiver
             android:name=".ServiceHeartbeatReceiver"
+            android:enabled="true"
+            android:exported="false" />
+
+        <!-- 网络高级设置未在限时内确认时，由系统 AlarmManager 拉起并自动恢复。 -->
+        <receiver
+            android:name=".WifiRollbackReceiver"
             android:enabled="true"
             android:exported="false" />
 

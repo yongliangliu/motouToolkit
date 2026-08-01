@@ -107,9 +107,17 @@ pm disable --user 0 com.android.bluetooth/.a2dp.A2dpService
 pm disable --user 0 com.android.bluetooth/.hfp.HeadsetService
 ```
 
-要真正支持蓝牙耳机，必须让 A2DP/HFP profile 在蓝牙栈启动阶段完整初始化，并在实际设备上
-验证音频链路；仅启用 manifest component 不够。未经实际 A2DP 连接验证，不应宣称耳机功能
-已经可用。
+当前解决方案不是单独 `pm enable`，而是对这一版固件的 `Bluetooth.odex`
+做哈希锁定补丁，让 A2DP 在蓝牙栈初始化阶段正常启动；HFP 仍保持禁用。
+
+- 原始 ODEX SHA-256：`9eaa9a8215dfb92540c2cb77eacbb2fd343be15cc633941f3f40ff0fd06dfe2a`
+- A2DP 补丁 SHA-256：`1f1f39238c2824057a4e4e8e2d7a6dbacfacbb4d2ace9cf7568f517b79a875d0`
+- 真机耳机：`iFLYBUDS Nano+ / 20:FF:36:**:**:0B`
+- 已验证状态：断开 `2 -> 0`，重连 `0 -> 2`，AudioPolicy 输出设备为 `0x20000 / a2dp`
+
+安装、回滚与验证脚本分别是 `tools/install_bluetooth_a2dp.sh`、
+`tools/rollback_bluetooth_a2dp.sh` 和 `tools/verify_bluetooth_a2dp.sh`。完整操作记录见
+`docs/bluetooth-wifi-management.md`。
 
 ## 网络配置边界
 
@@ -118,13 +126,19 @@ system UID 可以用 `ip route`、`setprop`、`ndc` 等工具临时修改路由�
 `linkProperties` 和 `proxySettings`，调用 `WifiManager.updateNetwork()`、
 `saveConfiguration()` 后重连。
 
-错误的 IP、掩码或默认网关会立即断开局域网和无线 ADB。任何网络控制界面必须提供 DHCP
-恢复入口、严格校验 IPv4/端口，并在应用前显示断线风险。
+错误的 IP、掩码或默认网关会立即断开局域网和无线 ADB。MotouRemote 在修改前先持久化
+完整回滚点，并交给 `AlarmManager` 保存 60 秒兜底。盒子本机验证目标 networkId、
+实际 IP、网关 ping、DNS UDP 查询和手动代理 TCP：连续两次成功则自动保留，连续失败则
+立即回滚，不依赖已经断线的网页手动确认。
 
 ## 安全规则
 
-1. 只允许代码中枚举的动作和参数，不提供任意 system shell HTTP 接口。
+1. `ming.focus.service` 通道仍只允许代码中枚举的动作和参数，不把 system UID 广播扩展为任意 shell。
 2. MAC、包名、IP、端口等参数必须分别按格式校验，不靠 shell 转义兜底。
 3. 优先使用 Android/Binder API；只有普通应用权限不够时才走 system 入口。
 4. 删除、清数据、改网络、重启等操作需在界面明确确认。
 5. 目标固件更新后重新验证 UID、接收器类名、功能号和 Binder 事务号。
+
+设备所有者另行授权的 HTTP root 管理入口由 init 托管的 `motou-rootd` 提供，不经过
+`ming.focus.service`。它的身份校验、启动、回滚和网络暴露边界记录在
+`docs/local-root-daemon.md`。

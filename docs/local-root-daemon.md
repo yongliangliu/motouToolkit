@@ -1,0 +1,128 @@
+# MotouRemote 本机 root daemon
+
+## 结论
+
+46 设备的日常 root 已不再依赖 Cloudflare、ras relay、ADB 或联网状态。系统现在使用：
+
+```text
+Android init / flash_recovery (uid=0, full capabilities)
+  -> /system/etc/install-recovery.sh 包装脚本
+     -> 先执行原厂 recovery 脚本的逐字节备份
+     -> 循环监护 /system/xbin/motou-root/motou-rootd
+        -> abstract Unix socket @motou.rootd.v1
+           -> SO_PEERCRED 读取客户端 UID
+           -> /data/system/packages.list 核对 com.motou.remote 当前 UID
+           -> /system/bin/sh -c <command> (uid/gid 0)
+```
+
+MotouRemote HTTP `/exec` 只走这条通道。daemon 不在时返回 `root:false`，不会静默降级为
+普通 app shell。正常结果包含：
+
+```json
+{
+  "ok": true,
+  "root": true,
+  "transport": "motou-rootd",
+  "code": 0,
+  "timedOut": false,
+  "truncated": false,
+  "out": "uid=0(root) gid=0(root) context=kernel\n"
+}
+```
+
+## 为什么不使用 setuid shell
+
+真机验证表明，自定义 setuid ELF 能从 MotouRemote 进入 `euid=0`，但 zygote 已把应用进程的
+capability bounding set 清空。因此 `setgroups()` 立即返回 `EPERM`，BusyBox/mksh 也会降回
+UID 10016。这只是“数值上的 euid 0”，不是可用的完整 root。
+
+`motou-rootd` 由 init 的 root 进程直接启动，已验证命令子进程：
+
+```text
+Uid:    0 0 0 0
+Gid:    0 0 0 0
+CapPrm: ffffffffffffffff
+CapEff: ffffffffffffffff
+CapBnd: ffffffffffffffff
+```
+
+## 安装与构建
+
+当前目标是 ARMv7 / Android API 19，NDK 已验证版本为 `25.2.9519653`。
+
+```bash
+tools/build_motou_root_daemon.sh
+
+adb -s 192.168.1.46:5555 push \
+  tools/bin/motou-rootd /data/local/tmp/motou-rootd
+adb -s 192.168.1.46:5555 push \
+  tools/motou_install_recovery.sh /data/local/tmp/motou-install-recovery.sh
+adb -s 192.168.1.46:5555 push \
+  tools/install_motou_root_daemon.sh /data/local/tmp/install_motou_root_daemon.sh
+```
+
+当前已安装物的 SHA-256：
+
+```text
+motou-rootd
+2140f24e8d6075c2201534c4a55266c40b078fcd2d481b56b12780de0e011165
+
+Motou 包装后 install-recovery.sh
+c8ba7d39795c8555fcd7d4386efa571e8b62a8814a612a64843a528fa85edb78
+
+原厂 install-recovery.sh
+622cd2f0220053801eb43de7c4e1948982a87d8e8c3b0fd7194cff96b4ce42df
+```
+
+首次安装可由 ras root 执行；临时 daemon 已在运行时也可通过 MotouRemote 执行：
+
+```bash
+curl -X POST --data-binary \
+  'sh /data/local/tmp/install_motou_root_daemon.sh' \
+  http://192.168.1.46:9999/exec
+```
+
+切换 daemon 时这个 HTTP 请求会断开一次。安装脚本在独立进程组中继续完成，然后用新请求验证：
+
+```bash
+curl -X POST --data-binary \
+  'id; getprop init.svc.flash_recovery; cat /data/local/tmp/motou-rootd.pid' \
+  http://192.168.1.46:9999/exec
+```
+
+## 安装保护与回滚
+
+- 只接受上述已知 SHA-256，未知 daemon、启动脚本或原厂备份会立即拒绝。
+- 原厂脚本保存为 `/system/etc/install-recovery.motou-stock.sh`，每次启动 daemon 前仍照常执行。
+- 对 `/system` 的写入使用临时文件和原子 `mv`，每条成功/失败路径都恢复只读。
+- 启动后 30 秒内看不到 socket 时，安装脚本自动恢复原厂 recovery 脚本。
+- 包装进程循环监护 daemon；真机强制 `SIGKILL` 后约 2 秒已自动重拉新 PID。
+- 单条命令 15 秒超时，输出上限 200 KiB。
+
+回滚命令：
+
+```text
+sh /data/local/tmp/rollback_motou_root_daemon.sh
+```
+
+回滚只删除哈希匹配的 daemon，并恢复原厂 recovery 脚本；不自动重启设备。如果本地
+daemon 本身已损坏，使用 `docs/ras-root-recovery-channel.md` 的救援链执行回滚。
+
+## MotouRemote 系统常驻
+
+Manifest 已设置 `android:persistent="true"`。当前 APK 同时写入：
+
+```text
+/system/priv-app/MotouRemote.apk
+SHA-256 fa0c35325f05b659197dcffa6a7a32f82b7eff76f399e080450faa37a80d56c0
+```
+
+`tools/install_motou_remote_system.sh` 只写入哈希匹配的 APK，不自动重启；
+`tools/rollback_motou_remote_system.sh` 只删除同一哈希的系统 APK，不卸载 `/data` 中当前应用。
+
+## HTTP 暴露边界
+
+按设备所有者当前要求，`0.0.0.0:9999/exec` 保持开放，因而能访问该端口的局域网主机等价于
+拥有这台盒子的 root 操作能力。daemon 的 SO_PEERCRED 保护可防止其它本地 app 绕过
+MotouRemote 直连 socket，但不会收紧 HTTP 层。设备进入不可信网络前，应在路由器侧做 VLAN/
+访问控制，或后续为 HTTP 增加认证。

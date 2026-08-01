@@ -2,6 +2,8 @@ package com.motou.remote;
 
 import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothDevice;
+import android.content.ComponentName;
+import android.content.pm.PackageManager;
 import android.os.IBinder;
 import android.os.Parcel;
 import android.os.Process;
@@ -21,11 +23,19 @@ public final class SystemCommandMain {
     private SystemCommandMain() {}
 
     public static void main(String[] args) {
-        if (args == null || args.length < 2 || !SystemPackageController.validMac(args[1])) {
+        if (args == null || args.length < 1) {
             err("invalid command arguments");
             return;
         }
         String action = args[0];
+        if ("bt-a2dp-enable".equals(action) || "bt-a2dp-disable".equals(action)) {
+            setA2dpComponentState("bt-a2dp-enable".equals(action));
+            return;
+        }
+        if (args.length < 2 || !SystemPackageController.validMac(args[1])) {
+            err("invalid command arguments for " + action);
+            return;
+        }
         String mac = args[1].toUpperCase();
         try {
             out("start uid=" + Process.myUid()
@@ -49,17 +59,40 @@ public final class SystemCommandMain {
                 out("unpair " + mac + " -> " + ok);
             } else if ("bt-connect".equals(action)) {
                 boolean a2dp = setPreferredAndConnect(device, "Bluetooth_A2DP", true);
-                boolean headset = setPreferredAndConnect(device, "Bluetooth_HEADSET", true);
-                out("connect " + mac + " A2DP=" + a2dp + " HFP=" + headset);
+                out("connect " + mac + " A2DP=" + a2dp);
             } else if ("bt-disconnect".equals(action)) {
                 boolean a2dp = profileCall(2, "Bluetooth_A2DP", device, null);
-                boolean headset = profileCall(2, "Bluetooth_HEADSET", device, null);
-                out("disconnect " + mac + " A2DP=" + a2dp + " HFP=" + headset);
+                out("disconnect " + mac + " A2DP=" + a2dp);
             } else {
                 err("rejected action " + action);
             }
         } catch (Throwable t) {
             err(action + " failed for " + mac + ": " + t);
+            t.printStackTrace(System.err);
+        }
+    }
+
+    /**
+     * 目标固件的 manifest 也用 false 资源禁用了 A2dpService，因此补丁安装后还必须显式
+     * ENABLE。回滚原始 ODEX 时显式 DISABLE。该进程由 ming.focus.service 以 system UID 启动。
+     */
+    private static void setA2dpComponentState(boolean enable) {
+        try {
+            Object packageManager = Class.forName("android.app.AppGlobals")
+                    .getMethod("getPackageManager").invoke(null);
+            Method setter = Class.forName("android.content.pm.IPackageManager").getMethod(
+                    "setComponentEnabledSetting", ComponentName.class,
+                    int.class, int.class, int.class);
+            ComponentName a2dp = new ComponentName(
+                    "com.android.bluetooth", "com.android.bluetooth.a2dp.A2dpService");
+            setter.invoke(packageManager, a2dp,
+                    enable ? PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+                            : PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+                    PackageManager.DONT_KILL_APP, 0);
+            out("A2DP component state -> " + (enable ? "ENABLED" : "DISABLED")
+                    + " uid=" + Process.myUid());
+        } catch (Throwable t) {
+            err("A2DP component state change failed: " + t);
             t.printStackTrace(System.err);
         }
     }

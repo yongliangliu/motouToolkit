@@ -42,8 +42,10 @@
   input:focus,select:focus { border-color:var(--blue); box-shadow:0 0 0 3px rgba(93,140,255,.14); }
   .sectionlabel { margin-top:2px; padding-top:12px; border-top:1px solid var(--line); font-size:13px; font-weight:750; }
   .warn { border-radius:12px; background:#3a3020; color:#f4ca80; padding:10px 12px; font-size:12px; }
+  .rollbackBox { display:flex; align-items:center; justify-content:space-between; gap:12px; margin:10px 0 15px; padding:12px; border:1px solid #8d6b2e; border-radius:14px; background:#3a3020; color:#ffe0a1; }
+  .rollbackBox strong { display:block; } .rollbackBox span { display:block; margin-top:2px; font-size:12px; }
   .connectBox { margin:12px 0 16px; padding:13px; border:1px solid #36415a; background:#171d2a; border-radius:15px; }
-  .connectBox[hidden], .staticFields[hidden], .proxyFields[hidden] { display:none; }
+  .connectBox[hidden], .staticFields[hidden], .proxyFields[hidden], .rollbackBox[hidden] { display:none; }
   #toast { position:fixed; left:50%; bottom:calc(22px + env(safe-area-inset-bottom)); transform:translate(-50%,20px); z-index:20; max-width:min(90vw,560px); padding:11px 16px; border-radius:13px; background:#ebeffa; color:#141720; box-shadow:0 10px 35px #0009; opacity:0; pointer-events:none; transition:.2s; text-align:center; font-weight:650; }
   #toast.show { opacity:1; transform:translate(-50%,0); } #toast.error { background:#ffadb3; color:#361014; }
   @media (max-width:560px) { .fields { grid-template-columns:1fr; } .field.full { grid-column:auto; } .device { align-items:flex-start; } .deviceActions { max-width:105px; } }
@@ -73,6 +75,9 @@
       <div class="stat"><label>IP 地址</label><strong id="sIp">—</strong></div>
       <div class="stat"><label>默认网关</label><strong id="sGateway">—</strong></div>
       <div class="stat"><label>DNS</label><strong id="sDns">—</strong></div>
+    </div>
+    <div class="rollbackBox" id="rollbackBox" hidden>
+      <div><strong>正在自动验证网络</strong><span id="rollbackText">如果网络不可用，盒子会自行恢复修改前配置</span></div>
     </div>
     <div class="list" id="wifiList"><div class="empty">点击“扫描”查找 Wi-Fi</div></div>
 
@@ -110,14 +115,14 @@
         <div class="field"><label>代理端口</label><input name="proxyPort" id="fProxyPort" type="number" min="1" max="65535" placeholder="7890"></div>
         <div class="field full"><label>不使用代理（逗号分隔）</label><input name="proxyBypass" id="fProxyBypass" placeholder="localhost,127.*,192.168.*"></div>
       </div>
-      <div class="warn">修改 IP 或网关会让当前网页和无线 ADB 立即断开。若填写了新 IP，请用新地址重新打开遥控器；USB ADB 不受影响。</div>
+      <div class="warn">修改 IP 或网关会让当前网页和无线 ADB 暂时断开。盒子会主动检查 IP、网关、DNS 及手动代理；验证失败自动恢复修改前配置，不需要网页发回命令。系统闹钟还会在进程异常时兜底回滚。USB ADB 不受影响。</div>
       <div class="actions"><button type="button" class="good" onclick="restoreDhcp()">恢复 DHCP</button><button class="primary" type="submit">保存并重连</button></div>
     </form>
   </section>
 </main>
 <div id="toast"></div>
 <script>
-  let btState = null, wifiState = null, toastTimer = null, btPoll = null;
+  let btState = null, wifiState = null, toastTimer = null, btPoll = null, rollbackTimer = null;
   const $ = id => document.getElementById(id);
   const h = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   function toast(message, error) { const el=$('toast'); el.textContent=message; el.className='show'+(error?' error':''); clearTimeout(toastTimer); toastTimer=setTimeout(()=>el.className='',3600); }
@@ -140,8 +145,9 @@
     list.innerHTML=devices.map(d => {
       const status=d.connected?'<span class="badge on">已连接</span>':d.bonding?'<span class="badge">配对中</span>':d.bonded?'<span class="badge">已配对</span>':'';
       const action=d.bonded?(d.connected?`<button onclick="btDevice('disconnect','${d.mac}')">断开</button>`:`<button class="primary" onclick="btDevice('connect','${d.mac}')">连接</button>`):`<button class="primary" onclick="btDevice('pair','${d.mac}')">配对</button>`;
+      const test=d.connected&&d.audio?`<button class="good" onclick="btDevice('test','${d.mac}')">测试声音</button>`:'';
       const forget=d.bonded?`<button class="danger" onclick="btDevice('unpair','${d.mac}')">解绑</button>`:'';
-      return `<div class="device"><div class="icon">${d.audio?'🎧':'◉'}</div><div class="info"><div class="name">${h(d.name)}${status}</div><div class="meta">${h(d.mac)}${d.rssi==null?'':' · '+d.rssi+' dBm'}</div></div><div class="deviceActions">${action}${forget}</div></div>`;
+      return `<div class="device"><div class="icon">${d.audio?'🎧':'◉'}</div><div class="info"><div class="name">${h(d.name)}${status}</div><div class="meta">${h(d.mac)}${d.rssi==null?'':' · '+d.rssi+' dBm'}</div></div><div class="deviceActions">${test}${action}${forget}</div></div>`;
     }).join('');
   }
   async function btAction(action) { try { btState=await postForm('/bluetooth',{action}); renderBluetooth(); if(action==='scan'){clearInterval(btPoll);btPoll=setInterval(loadBluetooth,2500);setTimeout(()=>{clearInterval(btPoll);btPoll=null;},18000);} } catch(e){toast(e.message,true);} }
@@ -156,9 +162,17 @@
     $('wifiSummary').textContent=wifiState.enabled?(wifiState.ssid?'已连接 '+wifiState.ssid:'Wi-Fi 已开启'):'Wi-Fi 已关闭';
     $('wifiToggle').textContent=wifiState.enabled?'关闭':'开启';
     $('sSsid').textContent=wifiState.ssid||'未连接'; $('sIp').textContent=wifiState.ip||'—'; $('sGateway').textContent=wifiState.gateway||'—'; $('sDns').textContent=[wifiState.dns1,wifiState.dns2].filter(Boolean).join(' / ')||'—';
+    renderRollback();
     const list=$('wifiList'), nets=wifiState.networks||[];
     if(!nets.length){list.innerHTML='<div class="empty">点击“扫描”查找附近 Wi-Fi</div>';return;}
     list.innerHTML=nets.map(n=>`<div class="device" onclick="openJoin('${encodeURIComponent(n.ssid)}','${n.security}')"><div class="icon">⌁</div><div class="info"><div class="name">${h(n.ssid)}${n.ssid===wifiState.ssid?'<span class="badge on">当前</span>':''}</div><div class="meta">${h(n.security)} · ${n.level} dBm</div></div><button>连接</button></div>`).join('');
+  }
+  function renderRollback(){
+    const box=$('rollbackBox');
+    if(!wifiState.rollbackPending){box.hidden=true;clearInterval(rollbackTimer);rollbackTimer=null;return;}
+    box.hidden=false;
+    const update=()=>{const left=Math.max(0,Math.ceil((Number(wifiState.rollbackDeadline)-Date.now())/1000));$('rollbackText').textContent=`盒子正在验证 IP、网关、DNS 与代理；异常时最迟 ${left} 秒后自动恢复`;};
+    update(); if(!rollbackTimer)rollbackTimer=setInterval(update,1000);
   }
   function fillNetworkForm(){
     $('ipMode').value=String(wifiState.mode).toUpperCase()==='STATIC'?'static':'dhcp'; $('proxyMode').value=String(wifiState.proxyMode).toUpperCase()==='STATIC'?'STATIC':'NONE';
@@ -171,7 +185,7 @@
   async function connectWifi(e){e.preventDefault();const data=Object.fromEntries(new FormData(e.target).entries());data.action='connect';try{await postForm('/wifi',data);closeJoin();setTimeout(loadWifi,5000);}catch(err){toast(err.message,true);} }
   async function wifiAction(action){try{wifiState=await postForm('/wifi',{action});renderWifi();if(action==='scan')setTimeout(()=>loadWifi(false),3500);}catch(e){toast(e.message,true);} }
   function toggleWifi(){if(wifiState&&wifiState.enabled&&!confirm('关闭 Wi-Fi 后遥控网页会立即断开，确定继续？'))return;wifiAction(wifiState&&wifiState.enabled?'disable':'enable');}
-  async function applyNetwork(e){e.preventDefault();const data=Object.fromEntries(new FormData(e.target).entries());data.action='apply';if(!confirm('保存后 Wi-Fi 会重连；错误的 IP 或网关会导致设备离线。确定继续？'))return;try{await postForm('/wifi',data);setTimeout(loadWifi,5000);}catch(err){toast('连接已中断；若修改了 IP，请使用新地址重新打开遥控器',true);} }
+  async function applyNetwork(e){e.preventDefault();const data=Object.fromEntries(new FormData(e.target).entries());data.action='apply';if(!confirm('保存后 Wi-Fi 会重连，并由盒子自动检测；网络不可用会自行恢复。确定继续？'))return;try{wifiState=await postForm('/wifi',data);renderWifi();if(data.mode==='static'&&data.ip)toast(`配置成功后请使用 ${data.ip}:9999 访问；失败会自动恢复`);setTimeout(()=>loadWifi(false),5000);}catch(err){toast('连接正在切换；盒子会自动验证，失败时无需操作即可恢复',false);} }
   async function restoreDhcp(){if(!confirm('恢复 DHCP 并清除手动代理？'))return;try{await postForm('/wifi',{action:'dhcp',proxyMode:'NONE'});setTimeout(loadWifi,5000);}catch(err){toast('Wi-Fi 正在重连，请稍后刷新',false);} }
   loadBluetooth(); loadWifi();
 </script>

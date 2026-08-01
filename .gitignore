@@ -7,6 +7,11 @@ build/
 local.properties
 *.iml
 .idea/
+__pycache__/
+*.pyc
+tools/bin/
+.warpgw-staging/
 
 # 调试临时截图
 preview_shot*.png
+diag*.png

@@ -459,38 +459,28 @@ class RemoteHttpServer {
         return b;
     }
 
-    /** 通过 sh -c 执行命令，合并 stdout/stderr，带 15s 超时与输出上限，返回 JSON。 */
+    /**
+     * 通过 init 直接启动的本机 root daemon 执行命令。
+     *
+     * <p>daemon 使用 SO_PEERCRED 校验连接者必须是当前 com.motou.remote UID；
+     * 不会在 daemon 缺失时静默降级成普通 app shell，避免管理命令看似成功实际无权限。</p>
+     */
     private String runShell(String cmd) {
         if (cmd == null || cmd.trim().isEmpty())
             return "{\"ok\":false,\"error\":\"empty command\"}";
-        Process p = null;
-        try {
-            p = new ProcessBuilder("sh", "-c", cmd).redirectErrorStream(true).start();
-            final Process fp = p;
-            Thread killer = new Thread(() -> {
-                try { Thread.sleep(15000); fp.destroy(); } catch (InterruptedException ignore) {}
-            });
-            killer.setDaemon(true);
-            killer.start();
-
-            ByteArrayOutputStream bos = new ByteArrayOutputStream();
-            InputStream is = p.getInputStream();
-            byte[] buf = new byte[8192];
-            int n, total = 0;
-            while ((n = is.read(buf)) != -1) {
-                if (total < 200000) { bos.write(buf, 0, Math.min(n, 200000 - total)); }
-                total += n;
-            }
-            int code = p.waitFor();
-            killer.interrupt();
-            String outStr = new String(bos.toByteArray(), "UTF-8");
-            return "{\"ok\":" + (code == 0) + ",\"code\":" + code
-                    + ",\"cmd\":\"" + jsonEsc(cmd) + "\",\"out\":\"" + jsonEsc(outStr) + "\"}";
-        } catch (Exception e) {
-            return "{\"ok\":false,\"error\":\"" + jsonEsc(String.valueOf(e.getMessage())) + "\"}";
-        } finally {
-            if (p != null) try { p.destroy(); } catch (Exception ignore) {}
+        RootCommandClient.Result result = RootCommandClient.execute(cmd);
+        if (!result.rootTransport) {
+            return "{\"ok\":false,\"root\":false,\"transport\":\"motou-rootd\""
+                    + ",\"code\":127,\"cmd\":\"" + jsonEsc(cmd) + "\""
+                    + ",\"error\":\"" + jsonEsc(result.error) + "\"}";
         }
+        return "{\"ok\":" + (result.exitCode == 0)
+                + ",\"root\":true,\"transport\":\"motou-rootd\""
+                + ",\"code\":" + result.exitCode
+                + ",\"timedOut\":" + result.timedOut()
+                + ",\"truncated\":" + result.truncated()
+                + ",\"cmd\":\"" + jsonEsc(cmd) + "\""
+                + ",\"out\":\"" + jsonEsc(result.output) + "\"}";
     }
 
     /** 按 Content-Length 读取请求体为 UTF-8 文本（用于 POST 命令）。 */
@@ -671,7 +661,7 @@ class RemoteHttpServer {
             {"GET", "/", "", "遥控主页（HTML）"},
             {"GET", "/tools", "", "管理员模式页（HTML）"},
             {"GET", "/settings", "", "蓝牙与 Wi-Fi 设置页（HTML）"},
-            {"GET/POST", "/bluetooth", "action,mac", "蓝牙状态、扫描、配对及 A2DP/HFP 连接"},
+            {"GET/POST", "/bluetooth", "action,mac", "蓝牙状态、扫描、配对及 A2DP 音频连接"},
             {"GET/POST", "/wifi", "action,ssid,password,mode,ip,mask,gateway,dns1,dns2,proxy*", "Wi-Fi 连接、DHCP/静态 IPv4、DNS 和 HTTP 代理"},
             {"GET", "/health", "", "本接口目录（自描述 JSON）"},
             {"GET", "/key", "name", "发送按键：UP/DOWN/LEFT/RIGHT/OK/BACK/HOME/MENU/VOLUP/VOLDOWN/POWER"},
@@ -679,7 +669,7 @@ class RemoteHttpServer {
             {"GET", "/app", "name", "按别名启动预置应用"},
             {"GET", "/mode", "", "切换娱乐/钉钉模式"},
             {"GET", "/reboot", "", "重启设备"},
-            {"POST", "/exec", "cmd(body)", "执行 shell 命令，返回{ok,code,out,cmd}"},
+            {"POST", "/exec", "cmd(body)", "通过本机 UID 校验 root daemon 执行命令"},
             {"GET", "/ls", "path", "列目录"},
             {"GET", "/download", "path", "下载文件"},
             {"POST", "/put", "path,body", "上传文件到指定路径"},
