@@ -62,7 +62,6 @@ public class LauncherActivity extends Activity {
     private ClockView timeView;
     private TextView dateView, weatherView, forecastView;
     private LinearLayout appRow;
-    private View wallpaperOverlay;
     private ImageView wallpaperView;
     private FrameLayout root;
     private HorizontalScrollView tray; // 应用托盘容器：无遥控输入超时后自动隐藏（时间/天气不受影响）
@@ -213,15 +212,6 @@ public class LauncherActivity extends Activity {
         root.addView(wallpaperView, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        // 壁纸之上盖一层深色渐变遮罩，保证文字/磁贴可读
-        wallpaperOverlay = new View(this);
-        GradientDrawable scrim = new GradientDrawable(
-                GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{0x66000000, 0x22000000, 0x00000000, 0x88000000});
-        wallpaperOverlay.setBackground(scrim);
-        root.addView(wallpaperOverlay, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-
         // 左上角：时间 / 天气 / 日期
         LinearLayout topBox = new LinearLayout(this);
         topBox.setOrientation(LinearLayout.VERTICAL);
@@ -247,7 +237,7 @@ public class LauncherActivity extends Activity {
         weatherView.setText("");
 
         dateView = new TextView(this);
-        dateView.setTextColor(0xFFC9CEDD);
+        dateView.setTextColor(0xFFE6E9F2);
         dateView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
         dateView.setShadowLayer(dp(4), 0, dp(1), 0x99000000);
         dateView.setIncludeFontPadding(false);
@@ -269,7 +259,7 @@ public class LauncherActivity extends Activity {
 
         // 当前天气下方：未来 3 天预报（今/明/后 + 最低~最高温 + 状况）
         forecastView = new TextView(this);
-        forecastView.setTextColor(0xFFC9CEDD);
+        forecastView.setTextColor(0xFFE6E9F2);
         forecastView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
         forecastView.setShadowLayer(dp(4), 0, dp(1), 0x99000000);
         forecastView.setText("");
