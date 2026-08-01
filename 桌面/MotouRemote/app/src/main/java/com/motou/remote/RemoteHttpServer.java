@@ -52,12 +52,16 @@ class RemoteHttpServer {
     private final Map<String, byte[]> assetCache = new HashMap<>();
     private String mode = "entertainment"; // 娱乐/钉钉 模式的服务端记忆状态
     private final ApkInstaller installer;
+    private final BluetoothController bluetooth;
+    private final WifiController wifi;
 
     RemoteHttpServer(Context ctx, MotouController ctrl, int port) {
         this.ctx = ctx.getApplicationContext();
         this.ctrl = ctrl;
         this.port = port;
         this.installer = new ApkInstaller(this.ctx);
+        this.bluetooth = new BluetoothController(this.ctx);
+        this.wifi = new WifiController(this.ctx);
     }
 
     synchronized void start() throws IOException {
@@ -73,6 +77,7 @@ class RemoteHttpServer {
     synchronized void stop() {
         running = false;
         try { if (server != null) server.close(); } catch (IOException ignore) {}
+        bluetooth.close();
         pool.shutdownNow();
     }
 
@@ -135,6 +140,20 @@ class RemoteHttpServer {
         }
         if (path.equals("/tools") || path.equals("/tools.html")) {
             sendBytes(out, 200, "text/html; charset=utf-8", asset("tools.html"));
+            return;
+        }
+        if (path.equals("/settings") || path.equals("/settings.html")) {
+            sendBytes(out, 200, "text/html; charset=utf-8", asset("settings.html"));
+            return;
+        }
+        if (path.equals("/bluetooth")) {
+            Map<String, String> params = formParams(method, qs, headers, body);
+            sendJson(out, 200, bluetooth.handle(method, params));
+            return;
+        }
+        if (path.equals("/wifi")) {
+            Map<String, String> params = formParams(method, qs, headers, body);
+            sendJson(out, 200, wifi.handle(method, params));
             return;
         }
         if (path.equals("/key")) {
@@ -492,6 +511,15 @@ class RemoteHttpServer {
         } catch (Exception e) { return ""; }
     }
 
+    /** 合并 URL query 与 application/x-www-form-urlencoded 请求体，body 参数优先。 */
+    private static Map<String, String> formParams(String method, Map<String, String> query,
+                                                   Map<String, String> headers, InputStream body) {
+        if (!"POST".equalsIgnoreCase(method)) return query;
+        Map<String, String> merged = new HashMap<>(query);
+        merged.putAll(parseQuery(readBody(headers, body)));
+        return merged;
+    }
+
     /** 列出目录内容（目录在前，名称排序）。 */
     private String listDir(String path) {
         if (path == null || path.isEmpty()) path = "/sdcard";
@@ -642,6 +670,9 @@ class RemoteHttpServer {
         String[][] eps = {
             {"GET", "/", "", "遥控主页（HTML）"},
             {"GET", "/tools", "", "管理员模式页（HTML）"},
+            {"GET", "/settings", "", "蓝牙与 Wi-Fi 设置页（HTML）"},
+            {"GET/POST", "/bluetooth", "action,mac", "蓝牙状态、扫描、配对及 A2DP/HFP 连接"},
+            {"GET/POST", "/wifi", "action,ssid,password,mode,ip,mask,gateway,dns1,dns2,proxy*", "Wi-Fi 连接、DHCP/静态 IPv4、DNS 和 HTTP 代理"},
             {"GET", "/health", "", "本接口目录（自描述 JSON）"},
             {"GET", "/key", "name", "发送按键：UP/DOWN/LEFT/RIGHT/OK/BACK/HOME/MENU/VOLUP/VOLDOWN/POWER"},
             {"GET", "/code", "n", "发送原始 keycode（0-255）"},

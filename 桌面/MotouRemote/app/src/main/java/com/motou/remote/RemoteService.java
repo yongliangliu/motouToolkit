@@ -1,9 +1,11 @@
 package com.motou.remote;
 
 import android.app.ActivityManager;
+import android.app.AlarmManager;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
+import android.app.PendingIntent;
 import android.app.Service;
 import android.content.ComponentName;
 import android.content.Context;
@@ -13,6 +15,7 @@ import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
 import android.os.PowerManager;
+import android.os.SystemClock;
 import android.util.Log;
 
 import java.io.IOException;
@@ -28,6 +31,7 @@ public class RemoteService extends Service {
     static final int PORT = 9999;
     private static final String CHANNEL_ID = "motou_remote";
     private static final int NOTIF_ID = 1;
+    private static final long HEARTBEAT_INTERVAL_MS = 15_000L;
 
     private RemoteHttpServer httpServer;
     private MotouController controller;
@@ -38,6 +42,7 @@ public class RemoteService extends Service {
     private static final String DINGTALK_FOCUS_PKG = "com.alibaba.dingtalk.focus";
     // 老设备只有约 512MB 内存；2 秒检查一次足以抢回系统桌面，又避免在视频前台频繁查询任务栈。
     private static final long GUARD_INTERVAL_MS = 2000L;
+    private static final long DINGTALK_RECLAIM_DELAY_MS = 1000L;
     private Handler guardHandler;
 
     @Override
@@ -46,6 +51,7 @@ public class RemoteService extends Service {
         controller = new MotouController(this);
         startForegroundCompat();
         acquireWakeLock();
+        scheduleHeartbeat(this);
         // 发现 controlURL + 启动 HTTP 服务，放到后台线程避免阻塞主线程
         new Thread(() -> {
             controller.discoverUrls();
@@ -64,6 +70,8 @@ public class RemoteService extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
+        // 每次被启动（包括心跳唤醒）都续约下一次系统心跳。
+        scheduleHeartbeat(this);
         // 开机启动时，homeshell 会抢占默认 HOME，延迟拉起魔投桌面把自己置于前台。
         if (intent != null && intent.getBooleanExtra(EXTRA_BOOT_HOME, false)) {
             scheduleHomeLaunch();
@@ -159,6 +167,7 @@ public class RemoteService extends Service {
                 } else if (DINGTALK_FOCUS_PKG.equals(foregroundPackage)) {
                     Log.i(TAG, "DingTalk Focus is foreground; returning to Motou home");
                     launchMotouHome();
+                    scheduleDingtalkReclaim();
                 }
             } catch (Throwable ignore) {
             } finally {
@@ -188,6 +197,21 @@ public class RemoteService extends Service {
         startActivity(i);
     }
 
+    /**
+     * 魔投桌面接管前台后，通过厂商 system 服务彻底停止钉钉两个进程。
+     *
+     * <p>钉钉是 /system/app，普通 killBackgroundProcesses 无效；
+     * 先延迟 1 秒，确保它已从前台退出。</p>
+     */
+    private void scheduleDingtalkReclaim() {
+        if (guardHandler == null) return;
+        guardHandler.postDelayed(new Runnable() {
+            @Override public void run() {
+                SystemPackageController.forceStopDingtalk(RemoteService.this);
+            }
+        }, DINGTALK_RECLAIM_DELAY_MS);
+    }
+
     /** 屏幕熄灭时不打扰（避免看门狗把设备唤醒/切屏）。 */
     private boolean isScreenOn() {
         try {
@@ -204,6 +228,37 @@ public class RemoteService extends Service {
     }
 
     static final String EXTRA_BOOT_HOME = "boot_home";
+
+    /**
+     * 用 AlarmManager 在系统进程中保留一次性心跳。
+     *
+     * <p>YunOS 在 512MB 内存压力下不一定及时重启 START_STICKY 服务；
+     * 即使本进程已被回收，系统仍会投递这个显式广播，由接收器重新拉起服务。
+     * 使用一次性精确闹钟而不是重复闹钟，避免 API19 自动合并重复闹钟。</p>
+     */
+    static void scheduleHeartbeat(Context ctx) {
+        try {
+            Context app = ctx.getApplicationContext();
+            AlarmManager alarm = (AlarmManager) app.getSystemService(Context.ALARM_SERVICE);
+            if (alarm == null) return;
+
+            Intent heartbeat = new Intent(app, ServiceHeartbeatReceiver.class);
+            heartbeat.setAction(ServiceHeartbeatReceiver.ACTION_HEARTBEAT);
+            int flags = PendingIntent.FLAG_UPDATE_CURRENT;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                flags |= PendingIntent.FLAG_IMMUTABLE;
+            }
+            PendingIntent pending = PendingIntent.getBroadcast(app, 0, heartbeat, flags);
+            long triggerAt = SystemClock.elapsedRealtime() + HEARTBEAT_INTERVAL_MS;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT) {
+                alarm.setExact(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pending);
+            } else {
+                alarm.set(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pending);
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "Unable to schedule service heartbeat", t);
+        }
+    }
 
     /** 启动服务；bootHome=true 时开机后额外拉起魔投桌面。 */
     static void startSelf(Context ctx, boolean bootHome) {

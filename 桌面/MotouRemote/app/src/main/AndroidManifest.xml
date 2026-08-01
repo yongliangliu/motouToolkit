@@ -5,6 +5,10 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.BLUETOOTH" />
+    <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
@@ -68,6 +72,22 @@
             <!-- 自更新完成：系统仅向本应用投递此广播，用于装完后自动重新拉起并打开桌面 -->
             <intent-filter>
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+
+        <!-- AlarmManager 心跳由系统保存：进程被低内存回收后重新拉起常驻服务 -->
+        <receiver
+            android:name=".ServiceHeartbeatReceiver"
+            android:enabled="true"
+            android:exported="false" />
+
+        <!-- 设备没有完整 Settings 配对界面：收到 PIN/Just Works 请求后交给 system UID 确认。 -->
+        <receiver
+            android:name=".BluetoothPairingReceiver"
+            android:enabled="true"
+            android:exported="true">
+            <intent-filter android:priority="1000">
+                <action android:name="android.bluetooth.device.action.PAIRING_REQUEST" />
             </intent-filter>
         </receiver>
     </application>
