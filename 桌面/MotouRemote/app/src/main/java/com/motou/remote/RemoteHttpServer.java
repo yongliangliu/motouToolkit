@@ -615,6 +615,7 @@ class RemoteHttpServer {
             if (i == null) return "{\"ok\":false,\"error\":\"no launch intent\"}";
             i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             ctx.startActivity(i);
+            AppSwitcher.onAppLaunched(ctx, pkg);
             return "{\"ok\":true,\"pkg\":\"" + jsonEsc(pkg) + "\"}";
         } catch (Exception e) {
             return "{\"ok\":false,\"error\":\"" + jsonEsc(String.valueOf(e.getMessage())) + "\"}";

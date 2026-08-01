@@ -144,6 +144,7 @@ class MotouController {
             i.setComponent(cn);
             i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
             ctx.startActivity(i);
+            AppSwitcher.onAppLaunched(ctx, cn.getPackageName());
             return true;
         } catch (Exception e1) {
             // 组件直启失败时，退回按包名取默认启动 Intent
@@ -152,6 +153,7 @@ class MotouController {
                 if (li != null) {
                     li.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                     ctx.startActivity(li);
+                    AppSwitcher.onAppLaunched(ctx, cn.getPackageName());
                     return true;
                 }
             } catch (Exception ignore) {

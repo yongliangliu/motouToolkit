@@ -439,6 +439,7 @@ public class LauncherActivity extends Activity {
             if (i != null) {
                 i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                 startActivity(i);
+                AppSwitcher.onAppLaunched(this, pkg);
             }
         } catch (Throwable ignore) {
         }
