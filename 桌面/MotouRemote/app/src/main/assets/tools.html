@@ -7,6 +7,28 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="theme-color" content="#000000">
 <title>魔投工具</title>
+<script>
+  // iOS 主屏幕 Web App 的 100dvh 会扣掉顶部状态栏，页面却从 y=0 开始，
+  // 管理员页也必须使用完整 screen.height，否则底部会留黑块。
+  (function () {
+    if (window.navigator.standalone !== true) return;
+    var root = document.documentElement;
+    root.classList.add('ios-standalone');
+    function syncStandaloneHeight() {
+      var sw = Number(window.screen && window.screen.width) || window.innerWidth || 0;
+      var sh = Number(window.screen && window.screen.height) || window.innerHeight || 0;
+      var portrait = window.innerHeight >= window.innerWidth;
+      var screenHeight = portrait ? Math.max(sw, sh) : Math.min(sw, sh);
+      var viewportHeight = Math.max(window.innerHeight || 0, root.clientHeight || 0);
+      root.style.setProperty('--standalone-height', Math.max(screenHeight, viewportHeight) + 'px');
+    }
+    syncStandaloneHeight();
+    window.addEventListener('resize', syncStandaloneHeight);
+    window.addEventListener('orientationchange', syncStandaloneHeight);
+    window.addEventListener('pageshow', syncStandaloneHeight);
+    setTimeout(syncStandaloneHeight, 300);
+  })();
+</script>
 <style>
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
   html, body { height: 100%; overscroll-behavior: none; background: #000; }
@@ -20,6 +42,11 @@
     color: #e8e8f0; -webkit-user-select: none; user-select: none;
     touch-action: manipulation;
     padding: max(env(safe-area-inset-top), 10px) 12px max(env(safe-area-inset-bottom), 14px);
+  }
+  html.ios-standalone,
+  html.ios-standalone body {
+    height: var(--standalone-height, 100vh);
+    min-height: var(--standalone-height, 100vh);
   }
   .ic { width: 1em; height: 1em; display: block; fill: none; stroke: currentColor;
     stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }

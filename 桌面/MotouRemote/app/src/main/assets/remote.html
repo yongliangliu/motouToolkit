@@ -8,6 +8,29 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="theme-color" content="#000000">
 <title>魔投遥控器</title>
+<script>
+  // iOS 「添加到主屏幕」+ black-translucent 下，100dvh 会扣掉顶部状态栏，
+  // 但页面仍从屏幕 y=0 开始，结果底部短一截。仅主屏幕模式改用完整屏幕高度；
+  // Safari/Chrome 保持原有 100dvh 行为。
+  (function () {
+    if (window.navigator.standalone !== true) return;
+    var root = document.documentElement;
+    root.classList.add('ios-standalone');
+    function syncStandaloneHeight() {
+      var sw = Number(window.screen && window.screen.width) || window.innerWidth || 0;
+      var sh = Number(window.screen && window.screen.height) || window.innerHeight || 0;
+      var portrait = window.innerHeight >= window.innerWidth;
+      var screenHeight = portrait ? Math.max(sw, sh) : Math.min(sw, sh);
+      var viewportHeight = Math.max(window.innerHeight || 0, root.clientHeight || 0);
+      root.style.setProperty('--standalone-height', Math.max(screenHeight, viewportHeight) + 'px');
+    }
+    syncStandaloneHeight();
+    window.addEventListener('resize', syncStandaloneHeight);
+    window.addEventListener('orientationchange', syncStandaloneHeight);
+    window.addEventListener('pageshow', syncStandaloneHeight);
+    setTimeout(syncStandaloneHeight, 300);
+  })();
+</script>
 <style>
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
   html, body { height: 100%; background: #000; }
@@ -25,6 +48,12 @@
     padding: max(env(safe-area-inset-top), 10px) 4vw max(env(safe-area-inset-bottom), 18px);
     background: linear-gradient(180deg, #000 0%, #000 calc(env(safe-area-inset-top) + 6px), #14141a 22%, #1e1e26 60%, #16161c 100%);
   }
+  html.ios-standalone,
+  html.ios-standalone body {
+    height: var(--standalone-height, 100vh);
+    min-height: var(--standalone-height, 100vh);
+  }
+  html.ios-standalone .remote { height: 100%; min-height: 100%; }
 
   .ic, .ic-fill { width: 1em; height: 1em; display: block; }
   .ic { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
