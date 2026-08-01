@@ -33,8 +33,9 @@ public class RemoteService extends Service {
     private MotouController controller;
     private PowerManager.WakeLock wakeLock;
 
-    // 「接管桌面」看门狗：homeshell（系统默认 HOME）抢到前台时，把魔投桌面切回前台。
+    // 前台应用看门狗：homeshell 或钉钉投屏抢到前台时，立即切回魔投桌面。
     private static final String HOMESHELL_PKG = "com.yunos.tv.homeshell";
+    private static final String DINGTALK_FOCUS_PKG = "com.alibaba.dingtalk.focus";
     // 老设备只有约 512MB 内存；2 秒检查一次足以抢回系统桌面，又避免在视频前台频繁查询任务栈。
     private static final long GUARD_INTERVAL_MS = 2000L;
     private Handler guardHandler;
@@ -137,7 +138,7 @@ public class RemoteService extends Service {
         }
     }
 
-    /** 启动「接管桌面」看门狗：周期性检查前台，若是 homeshell 就切回魔投桌面。 */
+    /** 启动前台应用看门狗。 */
     private void startHomeGuard() {
         if (guardHandler != null) return;
         guardHandler = new Handler(Looper.getMainLooper());
@@ -147,12 +148,17 @@ public class RemoteService extends Service {
     private final Runnable homeGuardTask = new Runnable() {
         @Override public void run() {
             try {
+                if (!isScreenOn()) {
+                    return;
+                }
+
+                String foregroundPackage = getForegroundPackage();
                 if (Wallpaper.homeGuard(RemoteService.this)
-                        && isScreenOn() && isHomeshellForeground()) {
-                    Intent i = new Intent(RemoteService.this, LauncherActivity.class);
-                    i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
-                            | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
-                    startActivity(i);
+                        && HOMESHELL_PKG.equals(foregroundPackage)) {
+                    launchMotouHome();
+                } else if (DINGTALK_FOCUS_PKG.equals(foregroundPackage)) {
+                    Log.i(TAG, "DingTalk Focus is foreground; returning to Motou home");
+                    launchMotouHome();
                 }
             } catch (Throwable ignore) {
             } finally {
@@ -161,18 +167,25 @@ public class RemoteService extends Service {
         }
     };
 
-    /** 前台应用是否为 homeshell（GET_TASKS 在 API19 仍返回真实栈顶）。 */
-    private boolean isHomeshellForeground() {
+    /** 返回前台应用包名（GET_TASKS 在 API19 仍返回真实栈顶）。 */
+    private String getForegroundPackage() {
         try {
             ActivityManager am = (ActivityManager) getSystemService(ACTIVITY_SERVICE);
             List<ActivityManager.RunningTaskInfo> tasks = am.getRunningTasks(1);
             if (tasks != null && !tasks.isEmpty()) {
                 ComponentName top = tasks.get(0).topActivity;
-                return top != null && HOMESHELL_PKG.equals(top.getPackageName());
+                return top == null ? null : top.getPackageName();
             }
         } catch (Throwable ignore) {
         }
-        return false;
+        return null;
+    }
+
+    private void launchMotouHome() {
+        Intent i = new Intent(RemoteService.this, LauncherActivity.class);
+        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
+                | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
+        startActivity(i);
     }
 
     /** 屏幕熄灭时不打扰（避免看门狗把设备唤醒/切屏）。 */
