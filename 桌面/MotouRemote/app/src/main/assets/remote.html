@@ -9,6 +9,13 @@
 <!-- Safari 底部安全区/工具栏使用页面底色，避免露出纯黑色块 -->
 <meta name="theme-color" content="#16161c">
 <title>魔投遥控器</title>
+<script>
+  // 部分 iOS 版本的主屏幕 Web App 不匹配 display-mode:standalone，
+  // 但会提供 Safari 专有的 navigator.standalone，用 class 作兼容兜底。
+  if (window.navigator.standalone === true) {
+    document.documentElement.classList.add('ios-standalone');
+  }
+</script>
 <style>
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
   html {
@@ -46,6 +53,10 @@
         height: calc(100dvh + env(safe-area-inset-top));
       }
     }
+  }
+  html.ios-standalone .remote {
+    bottom: auto;
+    height: calc(100dvh + env(safe-area-inset-top));
   }
 
   .ic, .ic-fill { width: 1em; height: 1em; display: block; }
