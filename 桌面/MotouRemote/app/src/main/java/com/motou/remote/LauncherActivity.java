@@ -66,6 +66,8 @@ public class LauncherActivity extends Activity {
     private ImageView wallpaperView;
     private FrameLayout root;
     private HorizontalScrollView tray; // 应用托盘容器：无遥控输入超时后自动隐藏（时间/天气不受影响）
+    private volatile boolean launcherVisible;
+    private Bitmap wallpaperBitmap;
 
     private BroadcastReceiver timeTick;
     private BroadcastReceiver wpReceiver;
@@ -110,8 +112,7 @@ public class LauncherActivity extends Activity {
 
         buildUi();
         updateClock();
-        applyWallpaper();
-        // 天气与托盘均在 onResume 驱动（天气：weatherTick 定时刷新；应用：每次回前台 loadApps）
+        // 壁纸、天气与托盘均在 onResume 驱动，进入其他应用后可完整释放。
     }
 
     // ------------------------------------------------------------------ UI
@@ -306,7 +307,9 @@ public class LauncherActivity extends Activity {
     private void loadApps() {
         new Thread(() -> {
             final List<AppItem> items = queryLaunchable();
-            ui.post(() -> populateApps(items));
+            if (launcherVisible) ui.post(() -> {
+                if (launcherVisible) populateApps(items);
+            });
         }, "launcher-apps").start();
     }
 
@@ -453,7 +456,9 @@ public class LauncherActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        launcherVisible = true;
         updateClock();
+        applyWallpaper();
         if (timeTick == null) {
             timeTick = new BroadcastReceiver() {
                 public void onReceive(Context c, Intent i) { updateClock(); }
@@ -506,6 +511,7 @@ public class LauncherActivity extends Activity {
     @Override
     protected void onPause() {
         super.onPause();
+        launcherVisible = false;
         if (timeTick != null) {
             try { unregisterReceiver(timeTick); } catch (Throwable ignore) {}
             timeTick = null;
@@ -521,6 +527,30 @@ public class LauncherActivity extends Activity {
         ui.removeCallbacks(wpRotate);
         ui.removeCallbacks(trayHide);
         ui.removeCallbacks(weatherTick);
+    }
+
+    /**
+     * 其他应用全屏前台时，清空壁纸 Bitmap 和应用图标 View。
+     * 遥控 HTTP 服务仍在同一进程常驻，但不再为后台桌面保留大图内存。
+     */
+    @Override
+    protected void onStop() {
+        releaseLauncherGraphics();
+        super.onStop();
+    }
+
+    @Override
+    public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        if (level >= TRIM_MEMORY_UI_HIDDEN) releaseLauncherGraphics();
+    }
+
+    private void releaseLauncherGraphics() {
+        if (wallpaperView != null) wallpaperView.setImageDrawable(null);
+        Bitmap old = wallpaperBitmap;
+        wallpaperBitmap = null;
+        if (old != null && !old.isRecycled()) old.recycle();
+        if (appRow != null) appRow.removeAllViews();
     }
 
     /** HOME 桌面：按返回键不退出。 */
@@ -576,6 +606,7 @@ public class LauncherActivity extends Activity {
     private void applyWallpaper() {
         new Thread(() -> {
             try {
+                if (!launcherVisible) return;
                 if ("custom".equals(Wallpaper.mode(this))) {
                     File f = Wallpaper.currentCustom(this);
                     if (f != null && f.length() > 1024) { setBg(f); return; }
@@ -592,6 +623,7 @@ public class LauncherActivity extends Activity {
     private void advanceWallpaper() {
         new Thread(() -> {
             try {
+                if (!launcherVisible) return;
                 if ("custom".equals(Wallpaper.mode(this))) {
                     File f = Wallpaper.randomCustom(this);
                     if (f != null && f.length() > 1024) { setBg(f); return; }
@@ -644,7 +676,16 @@ public class LauncherActivity extends Activity {
     private void setBg(File f) {
         final Bitmap bmp = decodeSampled(f);
         if (bmp != null) {
-            ui.post(() -> wallpaperView.setImageBitmap(bmp)); // CENTER_CROP 按屏幕裁剪，不拉伸
+            ui.post(() -> {
+                if (!launcherVisible) {
+                    bmp.recycle();
+                    return;
+                }
+                Bitmap old = wallpaperBitmap;
+                wallpaperBitmap = bmp;
+                wallpaperView.setImageBitmap(bmp); // CENTER_CROP 按屏幕裁剪，不拉伸
+                if (old != null && old != bmp && !old.isRecycled()) old.recycle();
+            });
         }
     }
 
@@ -685,6 +726,7 @@ public class LauncherActivity extends Activity {
             // 开机后网络/DNS 可能尚未就绪，wttr.in 也偶发限流/超时；
             // 故失败时退避重试几次，避免一次失败后永远空白。
             for (int attempt = 0; attempt < 4; attempt++) {
+                if (!launcherVisible) return;
                 try {
                     // j1 = 完整 JSON（当前天气 + 未来 3 天预报），按出口 IP 自动定位；
                     // lang=zh-cn 使状况文字为中文（JSON 里键名为 "lang_zh-cn"）。
@@ -710,7 +752,12 @@ public class LauncherActivity extends Activity {
                     }
                     final String curTxt = cur;
                     final String fcTxt = fc.toString();
-                    ui.post(() -> { weatherView.setText(curTxt); forecastView.setText(fcTxt); });
+                    ui.post(() -> {
+                        if (launcherVisible) {
+                            weatherView.setText(curTxt);
+                            forecastView.setText(fcTxt);
+                        }
+                    });
                     Log.i(RemoteService.TAG, "weather ok: " + curTxt + " | " + fcTxt);
                     return;
                 } catch (Throwable t) {

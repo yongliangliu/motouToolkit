@@ -6,57 +6,24 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<!-- Safari 底部安全区/工具栏使用页面底色，避免露出纯黑色块 -->
-<meta name="theme-color" content="#16161c">
+<meta name="theme-color" content="#000000">
 <title>魔投遥控器</title>
-<script>
-  // 部分 iOS 版本的主屏幕 Web App 不匹配 display-mode:standalone，
-  // 但会提供 Safari 专有的 navigator.standalone，用 class 作兼容兜底。
-  if (window.navigator.standalone === true) {
-    document.documentElement.classList.add('ios-standalone');
-  }
-</script>
 <style>
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
-  html {
-    width: 100%; height: 100%; min-height: 100%;
-    background: #16161c;
-  }
+  html, body { height: 100%; background: #000; }
   body {
-    margin: 0; width: 100%; overflow: hidden;
-    /* vh 作旧浏览器兜底，svh/dvh 覆盖 iPhone Safari 动态工具栏高度。 */
-    height: 100vh; height: 100svh; height: 100dvh;
-    min-height: 100%; min-height: -webkit-fill-available;
-    background-color: #16161c;
-    /* 顶部与 Safari 系统栏使用同一颜色，消除纯黑色块及交界处细线。 */
-    background-image: linear-gradient(180deg, #16161c 0%, #181820 42%, #1e1e26 68%, #16161c 100%);
-    background-repeat: no-repeat;
-    background-size: 100% 100%;
+    margin: 0; height: 100vh; height: 100dvh; width: 100vw; overflow: hidden;
+    background: #000;
     font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
     color: #e8e8f0; user-select: none; -webkit-user-select: none;
     touch-action: manipulation;
   }
   .remote {
-    position: fixed; inset: 0;
-    height: auto; min-height: 0; width: 100%;
+    height: 100%; width: 100%;
     display: flex; flex-direction: column; align-items: center;
     justify-content: space-between;
     padding: max(env(safe-area-inset-top), 10px) 4vw max(env(safe-area-inset-bottom), 18px);
-  }
-
-  /* iOS 主屏幕模式 + 透明状态栏下，100dvh 会扣掉顶部安全区，
-     但固定容器仍从屏幕 y=0 开始，导致底部提前一个状态栏高度结束。 */
-  @media (display-mode: standalone) {
-    @supports (-webkit-touch-callout: none) {
-      .remote {
-        bottom: auto;
-        height: calc(100dvh + env(safe-area-inset-top));
-      }
-    }
-  }
-  html.ios-standalone .remote {
-    bottom: auto;
-    height: calc(100dvh + env(safe-area-inset-top));
+    background: linear-gradient(180deg, #000 0%, #000 calc(env(safe-area-inset-top) + 6px), #14141a 22%, #1e1e26 60%, #16161c 100%);
   }
 
   .ic, .ic-fill { width: 1em; height: 1em; display: block; }

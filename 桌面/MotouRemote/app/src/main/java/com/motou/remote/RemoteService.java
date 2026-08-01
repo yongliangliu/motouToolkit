@@ -35,7 +35,8 @@ public class RemoteService extends Service {
 
     // 「接管桌面」看门狗：homeshell（系统默认 HOME）抢到前台时，把魔投桌面切回前台。
     private static final String HOMESHELL_PKG = "com.yunos.tv.homeshell";
-    private static final long GUARD_INTERVAL_MS = 500L;
+    // 老设备只有约 512MB 内存；2 秒检查一次足以抢回系统桌面，又避免在视频前台频繁查询任务栈。
+    private static final long GUARD_INTERVAL_MS = 2000L;
     private Handler guardHandler;
 
     @Override
