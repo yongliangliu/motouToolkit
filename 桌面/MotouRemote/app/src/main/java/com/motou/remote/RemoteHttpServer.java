@@ -285,7 +285,8 @@ class RemoteHttpServer {
      *   GET  /wallpaper?img=<name>       → 返回指定轮播图（image/jpeg，网页预览用）
      *   POST /wallpaper?mode=bing        → 切回随机 Bing 模式（立即换一张）
      *   POST /wallpaper?mode=custom      → 切到自定义多图轮播模式
-     *   POST /wallpaper?action=next      → 当前模式下立即换下一张
+     *   POST /wallpaper?action=next      → 当前模式下立即随机换一张
+     *   POST /wallpaper?select=<name>    → 选中指定轮播图并切到 custom 模式
      *   POST /wallpaper?del=<name>       → 删除一张轮播图（删光后自动回落 bing）
      *   POST /wallpaper?url=<img>        → 下载 URL 图片加入轮播并切 custom
      *   POST /wallpaper  (图片二进制体) → 上传图片加入轮播并切 custom
@@ -297,6 +298,7 @@ class RemoteHttpServer {
             String action = qs.get("action");
             String url = qs.get("url");
             String del = qs.get("del");
+            String select = qs.get("select");
 
             if ("bing".equalsIgnoreCase(qmode)) {
                 Wallpaper.setMode(ctx, "bing");
@@ -315,6 +317,14 @@ class RemoteHttpServer {
                 return "{\"ok\":true,\"mode\":\"" + jsonEsc(Wallpaper.mode(ctx))
                         + "\",\"action\":\"next\"}";
             }
+            if (select != null && !select.isEmpty()) {
+                if (!safeWpName(select)) return "{\"ok\":false,\"error\":\"bad name\"}";
+                File f = Wallpaper.selectCustom(ctx, select);
+                if (f == null) return "{\"ok\":false,\"error\":\"not found\"}";
+                Wallpaper.setMode(ctx, "custom");
+                Wallpaper.notifyChanged(ctx, "select");
+                return wallpaperState();
+            }
             if (del != null && !del.isEmpty()) {
                 if (!safeWpName(del)) return "{\"ok\":false,\"error\":\"bad name\"}";
                 File f = new File(Wallpaper.customDir(ctx), del);
@@ -329,7 +339,7 @@ class RemoteHttpServer {
             if (url != null && !url.isEmpty()) {
                 File tmp = new File(ctx.getCacheDir(), "wp_upload.tmp");
                 downloadUrl(url, tmp);
-                Wallpaper.cropToScreen(ctx, tmp, Wallpaper.newCustomFile(ctx));
+                Wallpaper.importOriginal(ctx, tmp);
                 tmp.delete();
                 Wallpaper.setMode(ctx, "custom");
                 Wallpaper.notifyChanged(ctx, "reload");
@@ -341,7 +351,7 @@ class RemoteHttpServer {
                 if (len == 0) return "{\"ok\":false,\"error\":\"empty body\"}";
                 File tmp = new File(ctx.getCacheDir(), "wp_upload.tmp");
                 writeStream(body, tmp, len);
-                Wallpaper.cropToScreen(ctx, tmp, Wallpaper.newCustomFile(ctx));
+                Wallpaper.importOriginal(ctx, tmp);
                 tmp.delete();
                 Wallpaper.setMode(ctx, "custom");
                 Wallpaper.notifyChanged(ctx, "reload");
@@ -354,11 +364,13 @@ class RemoteHttpServer {
         }
     }
 
-    /** 壁纸状态 JSON：模式 + 轮播图列表（按轮播顺序）。 */
+    /** 壁纸状态 JSON：模式 + 当前图 + 轮播图列表。 */
     private String wallpaperState() {
         File[] fs = Wallpaper.listCustom(ctx);
+        File current = Wallpaper.currentCustom(ctx);
         StringBuilder sb = new StringBuilder();
         sb.append("{\"ok\":true,\"mode\":\"").append(jsonEsc(Wallpaper.mode(ctx)))
+          .append("\",\"current\":\"").append(current == null ? "" : jsonEsc(current.getName()))
           .append("\",\"count\":").append(fs.length).append(",\"images\":[");
         for (int i = 0; i < fs.length; i++) {
             if (i > 0) sb.append(',');
@@ -369,22 +381,23 @@ class RemoteHttpServer {
         return sb.toString();
     }
 
-    /** 轮播图文件名白名单校验（wp_数字.jpg），防路径穿越。 */
+    /** 轮播图文件名白名单校验，防路径穿越。 */
     private static boolean safeWpName(String n) {
-        return n != null && n.matches("wp_\\d+\\.jpg");
+        return Wallpaper.isCustomImageName(n);
     }
 
-    /** 以 image/jpeg 内联返回轮播图，供遥控页缩略图预览。 */
+    /** 返回独立的小尺寸预览图，避免遥控页批量加载高分辨率原图。 */
     private void sendWallpaperImage(OutputStream out, String name) throws IOException {
         if (!safeWpName(name)) { sendJson(out, 400, "{\"ok\":false,\"error\":\"bad name\"}"); return; }
         File f = new File(Wallpaper.customDir(ctx), name);
         if (!f.exists() || !f.isFile()) { sendJson(out, 404, "{\"ok\":false,\"error\":\"not found\"}"); return; }
+        File preview = Wallpaper.previewFile(ctx, f);
         String head = "HTTP/1.1 200 OK\r\n"
-                + "Content-Type: image/jpeg\r\n"
-                + "Content-Length: " + f.length() + "\r\n"
+                + "Content-Type: " + Wallpaper.mimeType(preview) + "\r\n"
+                + "Content-Length: " + preview.length() + "\r\n"
                 + "Cache-Control: no-store\r\nConnection: close\r\n\r\n";
         out.write(head.getBytes("UTF-8"));
-        FileInputStream fis = new FileInputStream(f);
+        FileInputStream fis = new FileInputStream(preview);
         try {
             byte[] buf = new byte[16384];
             int n;
@@ -646,7 +659,7 @@ class RemoteHttpServer {
             {"GET", "/homeguard", "on", "接管桌面开关（on=1/0）：homeshell 前台时自动切回魔投桌面"},
             {"GET", "/apptray", "pkg,hide", "设置应用是否隐藏于桌面托盘"},
             {"GET", "/uninstall", "pkg", "拉起系统卸载确认框（本应用自身拒绝）"},
-            {"GET/POST", "/wallpaper", "mode|action|url|del|img|body", "桌面壁纸：bing模式/多图轮播/下一张/上传、删除、预览轮播图"}
+            {"GET/POST", "/wallpaper", "mode|action|select|url|del|img|body", "桌面壁纸：bing模式/多图随机轮播/选图/上传、删除、预览"}
         };
         for (int i = 0; i < eps.length; i++) {
             if (i > 0) sb.append(',');

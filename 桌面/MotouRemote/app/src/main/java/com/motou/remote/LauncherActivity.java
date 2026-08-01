@@ -71,11 +71,13 @@ public class LauncherActivity extends Activity {
     private BroadcastReceiver wpReceiver;
     private BroadcastReceiver appsReceiver;
     private final Random rnd = new Random();
-    private static final long WP_INTERVAL_MS = 2 * 60 * 1000L; // 活跃态：2 分钟切一张
-    private static final long WP_INTERVAL_IDLE_MS = 30 * 1000L; // 托盘隐藏的空闲态：30 秒切一张
-    private static final long TRAY_IDLE_MS = 2 * 60 * 1000L;   // 2 分钟无遥控输入则隐藏托盘
+    private static final long WP_CUSTOM_INTERVAL_MS = 5 * 1000L; // 多图轮播模式：5 秒切一张
+    private static final long WP_SELECTED_HOLD_MS = 15 * 1000L;   // 手动选图后固定展示 15 秒
+    private static final long WP_INTERVAL_MS = 2 * 60 * 1000L;    // Bing 活跃态：2 分钟切一张
+    private static final long WP_INTERVAL_IDLE_MS = 30 * 1000L;  // Bing 空闲态：30 秒切一张
+    private static final long TRAY_IDLE_MS = 2 * 60 * 1000L;      // 2 分钟无遥控输入则隐藏托盘
 
-    /** 每 N 分/秒自动切换：bing 随机换一张；custom 多图按序轮播；间隔按托盘是否隐藏动态取值。 */
+    /** 每 N 分/秒自动切换：bing/custom 均随机换图；间隔按模式和托盘可见性取值。 */
     private final Runnable wpRotate = new Runnable() {
         public void run() {
             advanceWallpaper();
@@ -464,9 +466,13 @@ public class LauncherActivity extends Activity {
         if (wpReceiver == null) {
             wpReceiver = new BroadcastReceiver() {
                 public void onReceive(Context c, Intent i) {
-                    // next=前进一张（bing 随机 / custom 轮播下一张）；reload=重载当前模式
-                    if ("next".equals(i.getStringExtra(Wallpaper.EXTRA_OP))) advanceWallpaper();
+                    String op = i.getStringExtra(Wallpaper.EXTRA_OP);
+                    // next=随机换一张；select=显示手动选图；reload=重载当前模式
+                    if ("next".equals(op)) advanceWallpaper();
                     else applyWallpaper();
+                    // 手动换图或切换模式后重新计时，避免新图立即被旧定时任务覆盖。
+                    ui.removeCallbacks(wpRotate);
+                    ui.postDelayed(wpRotate, "select".equals(op) ? WP_SELECTED_HOLD_MS : wpInterval());
                 }
             };
             registerReceiver(wpReceiver, new IntentFilter(Wallpaper.ACTION_CHANGED));
@@ -533,8 +539,9 @@ public class LauncherActivity extends Activity {
         resetTrayIdle();
     }
 
-    /** 当前轮播间隔：托盘隐藏（空闲态）30 秒，活跃态 2 分钟。 */
+    /** 当前轮播间隔：custom 固定 5 秒；Bing 根据托盘可见性为 2 分钟/30 秒。 */
     private long wpInterval() {
+        if ("custom".equals(Wallpaper.mode(this))) return WP_CUSTOM_INTERVAL_MS;
         return (tray != null && tray.getVisibility() != View.VISIBLE)
                 ? WP_INTERVAL_IDLE_MS : WP_INTERVAL_MS;
     }
@@ -545,7 +552,7 @@ public class LauncherActivity extends Activity {
         ui.postDelayed(trayHide, TRAY_IDLE_MS);
     }
 
-    /** 显示/隐藏应用托盘；切换后按新状态重排轮播节奏（隐藏→30 秒，显示→2 分钟）。 */
+    /** 显示/隐藏应用托盘；切换后按当前模式和新状态重排轮播节奏。 */
     private void setTrayVisible(boolean show) {
         if (tray == null) return;
         boolean visible = tray.getVisibility() == View.VISIBLE;
@@ -581,12 +588,12 @@ public class LauncherActivity extends Activity {
         }, "launcher-wallpaper").start();
     }
 
-    /** 前进一张：custom=轮播下一张（持久化下标）；bing=随机换一张。 */
+    /** 随机换一张：custom 有多张时不连续重复；bing 从当日图片中随机。 */
     private void advanceWallpaper() {
         new Thread(() -> {
             try {
                 if ("custom".equals(Wallpaper.mode(this))) {
-                    File f = Wallpaper.nextCustom(this);
+                    File f = Wallpaper.randomCustom(this);
                     if (f != null && f.length() > 1024) { setBg(f); return; }
                 }
                 showRandomBing();

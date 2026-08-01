@@ -103,7 +103,8 @@
   /* 轮播图缩略图网格：16:9 封面裁剪 + 右上角删除角标 */
   .wp-thumbs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 12px; }
   .wp-thumb { position: relative; border-radius: 10px; overflow: hidden;
-    background: #0b0b10; border: 1px solid #2c2c38; }
+    background: #0b0b10; border: 1px solid #2c2c38; cursor: pointer; }
+  .wp-thumb.current { border-color: #5a8bff; box-shadow: 0 0 0 2px rgba(90,139,255,.45); }
   .wp-thumb::before { content: ''; display: block; padding-top: 56.25%; }
   .wp-thumb img { position: absolute; left: 0; top: 0; width: 100%; height: 100%;
     object-fit: cover; }
@@ -184,7 +185,7 @@
     </div>
     <input type="file" id="wpfile" accept="image/*" multiple style="display:none">
     <div id="wpStatus" class="status"></div>
-    <div class="hint">Bing 模式：每日高清壁纸（UHD 4K）随机轮播。多图轮播：上传多张图片按顺序循环展示。两种模式均每 2 分钟自动换一张；添加图片后自动切到轮播模式。</div>
+    <div class="hint">Bing 模式：每日高清壁纸（UHD 4K）随机轮播。多图轮播：原图无损入库，每 5 秒随机换一张（不会连续重复）；点击缩略图后固定展示 15 秒。</div>
   </div>
 
 <script>
@@ -390,9 +391,22 @@
     document.getElementById('wpBingBtn').className = 'btn' + (j.mode === 'bing' ? '' : ' ghost');
     document.getElementById('wpCustomBtn').className = 'btn' + (j.mode === 'custom' ? '' : ' ghost');
     document.getElementById('wpCount').textContent = j.count ? '（' + j.count + ' 张）' : '';
-    wpThumbs.innerHTML = (j.images || []).map(im =>
-      '<div class="wp-thumb"><img src="/wallpaper?img=' + encodeURIComponent(im.name) + '" loading="lazy" alt="">'
-      + '<button class="rm" title="删除" onclick="wpDel(\'' + jsq(im.name) + '\')">✕</button></div>').join('')
+    const images = j.images || [];
+    const thumbs = Array.prototype.slice.call(wpThumbs.querySelectorAll('.wp-thumb'));
+    const sameImages = thumbs.length > 0 && thumbs.length === images.length
+      && thumbs.every((el, i) => el.dataset.name === images[i].name);
+    // 点图/切模式时图片列表没变：仅更新选中框，不重建 img，避免缩略图闪烁和重新请求。
+    if (sameImages) {
+      thumbs.forEach(el => el.classList.toggle('current',
+        j.mode === 'custom' && el.dataset.name === j.current));
+      return;
+    }
+    // 只有上传/删除导致列表变化时，才重建缩略图网格。
+    wpThumbs.innerHTML = images.map(im =>
+      '<div class="wp-thumb' + (j.mode === 'custom' && j.current === im.name ? ' current' : '')
+      + '" data-name="' + im.name + '" title="点击切换到这张图" onclick="wpSelect(\'' + jsq(im.name) + '\')">'
+      + '<img src="/wallpaper?img=' + encodeURIComponent(im.name) + '" loading="lazy" alt="">'
+      + '<button class="rm" title="删除" onclick="wpDel(event, \'' + jsq(im.name) + '\')">✕</button></div>').join('')
       || '<div class="hint" style="grid-column:1/-1;margin:0">还没有图片，点「添加图片」上传</div>';
   }
   async function wpPost(u, okMsg) {
@@ -405,10 +419,12 @@
       wpLoad();
     } catch (e) { wpStatus.className = 'status err'; wpStatus.textContent = '请求失败：' + e; }
   }
-  function wpNext() { wpPost('/wallpaper?action=next', '✓ 已换下一张'); }
+  function wpNext() { wpPost('/wallpaper?action=next', '✓ 已随机换一张'); }
   function wpBing() { wpPost('/wallpaper?mode=bing'); }
   function wpCustom() { wpPost('/wallpaper?mode=custom'); }
-  function wpDel(n) {
+  function wpSelect(n) { wpPost('/wallpaper?select=' + encodeURIComponent(n), '✓ 已切换到选中图片'); }
+  function wpDel(e, n) {
+    if (e) e.stopPropagation();
     if (!confirm('删除这张轮播图？')) return;
     wpPost('/wallpaper?del=' + encodeURIComponent(n), '✓ 已删除');
   }
@@ -418,7 +434,7 @@
     document.getElementById('wpurl').value = '';
     wpPost('/wallpaper?url=' + encodeURIComponent(u), '✓ 已添加到轮播');
   }
-  // 支持一次选多张，逐张顺序上传（服务端逐张裁剪入库）
+  // 支持一次选多张，逐张顺序上传（服务端保留原图入库）
   document.getElementById('wpfile').addEventListener('change', function () {
     const files = Array.prototype.slice.call(this.files || []);
     this.value = '';
