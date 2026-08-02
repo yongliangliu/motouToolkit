@@ -263,9 +263,11 @@ class RemoteHttpServer {
             return;
         }
         if (path.equals("/homeguard")) {
-            String on = qs.get("on");
-            if (on != null) Wallpaper.setHomeGuard(ctx, !"0".equals(on) && !"false".equalsIgnoreCase(on));
-            sendJson(out, 200, "{\"ok\":true,\"enabled\":" + Wallpaper.homeGuard(ctx) + "}");
+            // 旧开关改为只读策略说明：仅拦截桌面 MainActivity，不拦截同包投屏 Activity。
+            sendJson(out, 200, "{\"ok\":true,\"enabled\":true,\"mutable\":false,"
+                    + "\"mode\":\"launcher-only\","
+                    + "\"guardedActivity\":\"com.yunos.tv.homeshell/.activity.MainActivity\","
+                    + "\"castingActivitiesAllowed\":true}");
             return;
         }
         if (path.equals("/apptray")) {
@@ -711,9 +713,9 @@ class RemoteHttpServer {
                     "按包名启动普通或 Leanback 应用", "启动 pkg"},
             {"GET", "/home", "", "", "无", "application/json", "app", "true",
                     "显式拉起魔投桌面 LauncherActivity", "返回 home=motou"},
-            {"GET", "/homeguard", "", "on", "query on 可选；1/true 开，0/false 关；省略时只查询",
-                    "application/json", "app", "true", "查询或设置 homeshell 前台时自动切回魔投桌面的接管开关",
-                    "返回 enabled"},
+            {"GET", "/homeguard", "", "", "无；旧版 on 参数已忽略",
+                    "application/json", "app", "false", "只读的前台策略；仅 HomeShell MainActivity 会切回魔投，DLNA/Miracast 投屏 Activity 均放行",
+                    "返回 enabled=true,mutable=false,mode=launcher-only,guardedActivity,castingActivitiesAllowed"},
             {"GET", "/apptray", "", "pkg,hide", "query pkg 和 hide，必填", "application/json", "app", "true",
                     "设置应用是否隐藏于魔投桌面托盘", "hide=1|true 隐藏，否则显示"},
             {"GET", "/health", "", "", "无", "application/json", "app", "false",
@@ -721,9 +723,10 @@ class RemoteHttpServer {
         };
 
         StringBuilder sb = new StringBuilder();
-        sb.append("{\"ok\":true,\"service\":\"motou-remote\",\"schemaVersion\":2,\"port\":")
+        sb.append("{\"ok\":true,\"service\":\"motou-remote\",\"schemaVersion\":3,\"port\":")
           .append(port).append(",\"binding\":\"0.0.0.0\",\"authentication\":\"none\"")
           .append(",\"package\":\"").append(jsonEsc(ctx.getPackageName())).append("\"")
+          .append(",\"homePolicy\":\"motou-launcher-with-homeshell-casting\"")
           .append(",\"rootTransport\":\"motou-rootd\",\"endpointCount\":")
           .append(eps.length)
           .append(",\"warning\":\"能访问本端口的客户端可调用所有接口，包括 /exec root 命令\"")

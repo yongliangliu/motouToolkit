@@ -29,7 +29,6 @@ class Wallpaper {
     static final String K_BING_URLS = "wp_bing_urls"; // 换行分隔的 urlbase 列表
     static final String K_CUSTOM_IDX = "wp_custom_idx"; // 多图轮播当前下标
     static final String K_HIDDEN = "hidden_pkgs";    // 逗号分隔：不在桌面托盘显示的包名
-    static final String K_HOME_GUARD = "home_guard"; // 接管桌面：homeshell 前台时自动切回魔投桌面（默认开）
 
     static final String ACTION_CHANGED = "com.motou.remote.WALLPAPER_CHANGED";
     static final String ACTION_APPS_CHANGED = "com.motou.remote.APPS_CHANGED"; // 托盘隐藏项变更
@@ -45,15 +44,6 @@ class Wallpaper {
 
     static void setMode(Context c, String m) {
         prefs(c).edit().putString(K_MODE, m).apply();
-    }
-
-    /** 是否接管桌面：homeshell 抢到前台时自动切回魔投桌面（默认开）。 */
-    static boolean homeGuard(Context c) {
-        return prefs(c).getBoolean(K_HOME_GUARD, true);
-    }
-
-    static void setHomeGuard(Context c, boolean on) {
-        prefs(c).edit().putBoolean(K_HOME_GUARD, on).apply();
     }
 
     /** 旧版单张自定义壁纸文件（仅用于向多图目录迁移）。 */

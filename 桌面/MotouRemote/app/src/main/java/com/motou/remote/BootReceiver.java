@@ -12,7 +12,7 @@ public class BootReceiver extends BroadcastReceiver {
     public void onReceive(Context context, Intent intent) {
         String action = intent == null ? null : intent.getAction();
         Log.i(RemoteService.TAG, "BootReceiver: " + action);
-        // 开机 / 自更新完成：拉起常驻服务，并在稍后拉起魔投桌面（绕过被 homeshell 抢占的默认 HOME）。
+        // 开机 / 自更新完成：拉起常驻服务，并仅在有限的开机窗口内拉起魔投桌面。
         RemoteService.scheduleHeartbeat(context);
         // AlarmManager 的普通闹钟重启后会丢失；若网络修改仍待确认，重新安排自动恢复。
         WifiController.resumePendingRollback(context);

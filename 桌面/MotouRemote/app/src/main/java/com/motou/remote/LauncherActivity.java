@@ -54,7 +54,8 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * TV 桌面启动器（HOME）：注册为系统桌面，开机必被拉起，从而顺带保活常驻遥控服务。
+ * TV 桌面启动器（HOME）：由 BootReceiver 在开机窗口显式拉起，并顺带保活常驻遥控服务。
+ * 运行期只接管 HomeShell 的桌面 MainActivity，同包的 DLNA/Miracast Activity 均放行。
  * 界面：Bing 每日壁纸/自定义多图轮播背景 + 左上角大号时间/日期/天气 + 底部一排可左右切换的圆角应用磁贴。
  * 无第三方依赖，全部用 Android 框架 API 手写以适配 YunOS 4.4(API19)。
  */

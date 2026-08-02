@@ -37,13 +37,17 @@ public class RemoteService extends Service {
     private MotouController controller;
     private PowerManager.WakeLock wakeLock;
 
-    // 前台应用看门狗：homeshell 或钉钉投屏抢到前台时，立即切回魔投桌面。
-    private static final String HOMESHELL_PKG = "com.yunos.tv.homeshell";
+    // HomeShell 的 MainActivity 是原厂桌面；DLNA/Miracast 是同包内的其它 Activity，必须允许显示。
+    private static final ComponentName HOMESHELL_MAIN_ACTIVITY = new ComponentName(
+            "com.yunos.tv.homeshell", "com.yunos.tv.homeshell.activity.MainActivity");
     private static final String DINGTALK_FOCUS_PKG = "com.alibaba.dingtalk.focus";
-    // 老设备只有约 512MB 内存；2 秒检查一次足以抢回系统桌面，又避免在视频前台频繁查询任务栈。
+    // 老设备只有约 512MB 内存；2 秒检查一次足以处理桌面和钉钉切换。
     private static final long GUARD_INTERVAL_MS = 2000L;
     private static final long DINGTALK_RECLAIM_DELAY_MS = 1000L;
+    // BOOT_COMPLETED 在系统 HOME 已启动后到达；只延迟拉起一次，避免扩大可能打断 DLNA 的时间窗口。
+    private static final long BOOT_HOME_LAUNCH_DELAY_MS = 5000L;
     private Handler guardHandler;
+    private Handler bootHomeHandler;
 
     @Override
     public void onCreate() {
@@ -65,37 +69,42 @@ public class RemoteService extends Service {
             }
         }, "motou-http-boot").start();
 
-        startHomeGuard();
+        startForegroundGuard();
     }
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         // 每次被启动（包括心跳唤醒）都续约下一次系统心跳。
         scheduleHeartbeat(this);
-        // 开机启动时，homeshell 会抢占默认 HOME，延迟拉起魔投桌面把自己置于前台。
+        // 只在开机接收器显式标记时拉起桌面；平时服务心跳不会抢占前台。
         if (intent != null && intent.getBooleanExtra(EXTRA_BOOT_HOME, false)) {
             scheduleHomeLaunch();
         }
         return START_STICKY;
     }
 
-    /** 延迟拉起魔投桌面（LauncherActivity），绕过被 homeshell 抢占的默认 HOME。 */
+    /** 开机后只拉起一次魔投桌面；运行期由 Activity 精确匹配决定是否切回。 */
     private void scheduleHomeLaunch() {
-        new Handler(Looper.getMainLooper()).postDelayed(new Runnable() {
-            @Override public void run() {
-                try {
-                    Intent i = new Intent(RemoteService.this, LauncherActivity.class);
-                    i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
-                    startActivity(i);
-                } catch (Throwable ignore) {
-                }
-            }
-        }, 5000);
+        if (bootHomeHandler == null) bootHomeHandler = new Handler(Looper.getMainLooper());
+        bootHomeHandler.removeCallbacks(bootHomeLaunchTask);
+        bootHomeHandler.postDelayed(bootHomeLaunchTask, BOOT_HOME_LAUNCH_DELAY_MS);
     }
+
+    private final Runnable bootHomeLaunchTask = new Runnable() {
+        @Override public void run() {
+            try {
+                Log.i(TAG, "Boot window: bringing MotouRemote launcher to foreground");
+                launchMotouHome();
+            } catch (Throwable t) {
+                Log.w(TAG, "Unable to launch MotouRemote during boot window", t);
+            }
+        }
+    };
 
     @Override
     public void onDestroy() {
-        if (guardHandler != null) guardHandler.removeCallbacks(homeGuardTask);
+        if (guardHandler != null) guardHandler.removeCallbacks(foregroundGuardTask);
+        if (bootHomeHandler != null) bootHomeHandler.removeCallbacks(bootHomeLaunchTask);
         if (httpServer != null) httpServer.stop();
         if (wakeLock != null && wakeLock.isHeld()) wakeLock.release();
         super.onDestroy();
@@ -146,25 +155,26 @@ public class RemoteService extends Service {
         }
     }
 
-    /** 启动前台应用看门狗。 */
-    private void startHomeGuard() {
+    /** 只拦截 HomeShell 桌面主页和钉钉；HomeShell 的所有投屏 Activity 均放行。 */
+    private void startForegroundGuard() {
         if (guardHandler != null) return;
         guardHandler = new Handler(Looper.getMainLooper());
-        guardHandler.postDelayed(homeGuardTask, GUARD_INTERVAL_MS);
+        guardHandler.postDelayed(foregroundGuardTask, GUARD_INTERVAL_MS);
     }
 
-    private final Runnable homeGuardTask = new Runnable() {
+    private final Runnable foregroundGuardTask = new Runnable() {
         @Override public void run() {
             try {
                 if (!isScreenOn()) {
                     return;
                 }
 
-                String foregroundPackage = getForegroundPackage();
-                if (Wallpaper.homeGuard(RemoteService.this)
-                        && HOMESHELL_PKG.equals(foregroundPackage)) {
+                ComponentName foregroundActivity = getForegroundActivity();
+                if (HOMESHELL_MAIN_ACTIVITY.equals(foregroundActivity)) {
+                    Log.i(TAG, "HomeShell launcher is foreground; returning to Motou home");
                     launchMotouHome();
-                } else if (DINGTALK_FOCUS_PKG.equals(foregroundPackage)) {
+                } else if (foregroundActivity != null
+                        && DINGTALK_FOCUS_PKG.equals(foregroundActivity.getPackageName())) {
                     Log.i(TAG, "DingTalk Focus is foreground; returning to Motou home");
                     launchMotouHome();
                     scheduleDingtalkReclaim();
@@ -176,14 +186,13 @@ public class RemoteService extends Service {
         }
     };
 
-    /** 返回前台应用包名（GET_TASKS 在 API19 仍返回真实栈顶）。 */
-    private String getForegroundPackage() {
+    /** 返回前台 Activity（GET_TASKS 在 API19 仍返回真实栈顶）。 */
+    private ComponentName getForegroundActivity() {
         try {
             ActivityManager am = (ActivityManager) getSystemService(ACTIVITY_SERVICE);
             List<ActivityManager.RunningTaskInfo> tasks = am.getRunningTasks(1);
             if (tasks != null && !tasks.isEmpty()) {
-                ComponentName top = tasks.get(0).topActivity;
-                return top == null ? null : top.getPackageName();
+                return tasks.get(0).topActivity;
             }
         } catch (Throwable ignore) {
         }

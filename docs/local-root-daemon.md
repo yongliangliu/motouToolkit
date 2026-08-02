@@ -114,7 +114,7 @@ Manifest 已设置 `android:persistent="true"`。当前 APK 同时写入：
 
 ```text
 /system/priv-app/MotouRemote.apk
-SHA-256 ec67b972209925760450f9d76282997ff41a4465e2c8a0ab1cce6fa8d297ebee
+SHA-256 02e92a929461f48b037d154a00ccf15e72658455271d07ee74db07da10ef6e02
 ```
 
 `tools/install_motou_remote_system.sh` 只写入哈希匹配的 APK，不自动重启；
@@ -122,7 +122,7 @@ SHA-256 ec67b972209925760450f9d76282997ff41a4465e2c8a0ab1cce6fa8d297ebee
 
 ## HTTP 接口自描述
 
-`GET /health` 是端口 9999 的完整机器可读接口目录。`schemaVersion=2` 当前列出 25 个
+`GET /health` 是端口 9999 的完整机器可读接口目录。`schemaVersion=3` 当前列出 25 个
 主路径，并为每个接口返回：
 
 - 兼容旧客户端的 `method`、`path`、`params`、`desc`；
@@ -131,6 +131,9 @@ SHA-256 ec67b972209925760450f9d76282997ff41a4465e2c8a0ab1cce6fa8d297ebee
 
 目录与 `RemoteHttpServer.route()` 一一对应，包含旧兼容探针 `/adb` 和三个 HTML 别名。
 蓝牙条目会明确说明音频设备使用 A2DP，鼠标、键盘、手柄和遥控器使用 HID。
+`homePolicy=motou-launcher-with-homeshell-casting`：日常桌面保持魔投，仅拦截
+`com.yunos.tv.homeshell/.activity.MainActivity`；HomeShell 同包的 DLNA/Miracast 播放
+Activity 不拦截。`GET /homeguard` 为只读策略接口，旧版 `on` 参数已忽略。
 
 ```text
 curl http://192.168.1.46:9999/health
