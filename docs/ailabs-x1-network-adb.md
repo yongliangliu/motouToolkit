@@ -25,8 +25,8 @@ systemctl is-active ...       active
 netstat -lnt                  0.0.0.0:5555 LISTEN
 ```
 
-强制杀死主进程后，systemd 已在约 8 秒内把 PID 从 `4180` 拉起为 `4303`。尚未重启音箱做
-整机启动验证，以免在使用中造成中断。
+强制杀死主进程后，systemd 已在约 8 秒内把 PID 从 `4180` 拉起为 `4303`。2026-08-02
+整机重启后再次确认服务为 `enabled / active`、TCP 5555 正常监听，并且 ADB shell 仍是 root。
 
 > 当前 `adbd` 明确关闭认证并以 root 运行。局域网中任何能访问 TCP 5555 的主机都能取得
 > root shell，只能在所有设备均可信的私有网络中使用；进入访客或公共网络前应回滚或用
@@ -60,8 +60,9 @@ WantedBy=basic.target
 
 | 设备路径 | 用途 | SHA-256 |
 | --- | --- | --- |
-| `/data/usr/bin/adbd` | 项目内启动包装脚本 | `6aedf560f8cfee82dde34187621d3cb4c5db9982a345e9a8a8c581d7469a49b5` |
+| `/data/usr/bin/adbd` | 项目内启动包装脚本 | `1f805d0c4e87b275f236975eeca1fe1f571cb424428d98d9b98fa0685a7de2c6` |
 | `/data/usr/libexec/ailabs-x1-adbd` | ARM64 Linux adbd | `e55bd74b1ca9c0a55dcb842f16e238ac1cc309880bcbdc898219d6d06df6265a` |
+| `/data/usr/libexec/ailabs-x1-adbd-watchdog` | 老版 adbd 协议卡死看门狗 | `3736f480cb065cd5ba343dfd0f7ed9870b049002217c6fe78e61d0c9b1d0c710` |
 | `/data/usr/lib/libcrypto.so.1.1` | OpenSSL 1.1 运行库 | `05b30a43e4ef24bc48a3d373bcb0830ffd789341f88472eb980dc3b8e6f14ff4` |
 | `/data/usr/lib/libbsd.so.0.8.2` | libbsd 运行库 | `da4258186e8799b0f80cab7edff23a671abfc2ab79b977e1a12e36b9574571cf` |
 | `/data/usr/lib/libbsd.so.0` | 指向 `libbsd.so.0.8.2` 的符号链接 | — |
@@ -73,6 +74,21 @@ ro.secure=0
 ro.adb.secure=0
 service.adb.tcp.port=5555
 ```
+
+包装脚本还会在同一个 systemd cgroup 中启动看门狗。看门狗不会建立第二条 ADB 探测连接，
+因为真机验证发现这版老 adbd 基本只处理一个主机传输，额外探针既会误判，也会留下
+`CLOSE_WAIT`。它每 15 秒读取本机 `/proc`，连续 3 次发现同一故障签名才向 adbd 主进程发送
+`SIGKILL`，再由原厂 unit 的 `Restart=on-failure` 拉起全新的 daemon 和看门狗：
+
+- adbd 自己的 TCP 5555 监听消失；
+- adbd 持有的同一个连接持续处于 `CLOSE_WAIT`；
+- adbd 同一个 TCP 接收队列的待处理字节数持续不变；
+- 进程处于停止、僵尸或死亡状态。
+
+这样不会因为正常的长期 `ESTABLISHED` ADB 会话而重启。每次实际恢复会写入
+`/data/usr/var/lib/ailabs-x1-adbd-watchdog/last-recovery`；这个持久文件是恢复记录的权威来源。
+看门狗也会用标签 `ailabs-x1-adbd-watchdog` 尝试写系统日志，但这版固件的 syslog 级别较严，
+不能依赖日志一定被保留。
 
 不要用 `/data/usr/libexec/ailabs-x1-adbd --version` 探测版本；它是 daemon 而不是命令行
 客户端，该参数在真机上会让单独启动的探针进程崩溃，不影响 systemd 中的主进程。
@@ -111,6 +127,7 @@ mkdir -p extract/adbd extract/ssl extract/bsd
 
 mkdir -p payload/usr/bin payload/usr/libexec payload/usr/lib
 install -m 0555 "$MOTOU_REPO/tools/ailabs_x1_adbd_wrapper.sh" payload/usr/bin/adbd
+install -m 0555 "$MOTOU_REPO/tools/ailabs_x1_adbd_watchdog.sh" payload/usr/libexec/ailabs-x1-adbd-watchdog
 install -m 0555 extract/adbd/usr/bin/adbd payload/usr/libexec/ailabs-x1-adbd
 install -m 0444 extract/ssl/usr/lib/aarch64-linux-gnu/libcrypto.so.1.1 payload/usr/lib/
 install -m 0444 extract/bsd/lib/aarch64-linux-gnu/libbsd.so.0.8.2 payload/usr/lib/
@@ -192,8 +209,10 @@ wget -O \$F http://$RAS_LOCAL_IP:8000/ailabs-x1-network-adbd.tar.gz && \
 test \"\$(md5sum \$F | cut -d ' ' -f 1)\" = '<ARCHIVE_MD5>' && \
 tar -xzf \$F -C /data && \
 chown 0:0 /data/usr/bin/adbd /data/usr/libexec/ailabs-x1-adbd \
+  /data/usr/libexec/ailabs-x1-adbd-watchdog \
   /data/usr/lib/libcrypto.so.1.1 /data/usr/lib/libbsd.so.0.8.2 && \
-chmod 0555 /data/usr/bin/adbd /data/usr/libexec/ailabs-x1-adbd && \
+chmod 0555 /data/usr/bin/adbd /data/usr/libexec/ailabs-x1-adbd \
+  /data/usr/libexec/ailabs-x1-adbd-watchdog && \
 chmod 0444 /data/usr/lib/libcrypto.so.1.1 /data/usr/lib/libbsd.so.0.8.2 && \
 ln -sf libbsd.so.0.8.2 /data/usr/lib/libbsd.so.0 && \
 systemctl restart android-tools-adbd.service" \
@@ -213,12 +232,25 @@ adb -s 192.168.1.88:5555 shell \
 
 adb -s 192.168.1.88:5555 exec-out cat /data/usr/bin/adbd | shasum -a 256
 adb -s 192.168.1.88:5555 exec-out cat /data/usr/libexec/ailabs-x1-adbd | shasum -a 256
+adb -s 192.168.1.88:5555 exec-out cat /data/usr/libexec/ailabs-x1-adbd-watchdog | shasum -a 256
 adb -s 192.168.1.88:5555 exec-out cat /data/usr/lib/libcrypto.so.1.1 | shasum -a 256
 adb -s 192.168.1.88:5555 exec-out cat /data/usr/lib/libbsd.so.0.8.2 | shasum -a 256
 ```
 
-进程异常退出可由 `Restart=on-failure` 自动拉起。整机重启验证仍是最后一项未执行检查；安排
-维护窗口后应重启一次，再重复以上所有查询。
+进程异常退出由 `Restart=on-failure` 自动拉起；进程假活但出现上述协议卡死特征时由看门狗
+将其转成异常退出。整机重启验证已经完成。2026-08-02 真机注入持续 `CLOSE_WAIT` 后，最终版
+看门狗将旧 PID `4206` 终止，服务约 5 秒后以新 PID `4429` 恢复；记录原因为
+`persistent-close-wait`，并保留触发它的 socket inode。此前还保持正常 ADB shell 70 秒跨越
+完整检测周期，PID 未变化。
+
+查看最近一次自动恢复和当前服务状态：
+
+```bash
+adb -s 192.168.1.88:5555 shell \
+  'cat /data/usr/var/lib/ailabs-x1-adbd-watchdog/last-recovery 2>/dev/null || true'
+adb -s 192.168.1.88:5555 shell \
+  'systemctl status android-tools-adbd.service --no-pager -l'
+```
 
 ## DNS 清理与验证
 
@@ -244,17 +276,19 @@ adb -s 192.168.1.88:5555 shell \
 
 ## 回滚
 
-回滚只删除本次放入 `/data/usr` 的五个精确目标，不修改只读根分区，也不删除原厂 systemd
-unit 或原厂 `basic.target.wants` 链接。先删文件、最后停止服务；停止 adbd 时当前 ADB 会断开，
-这是预期行为：
+回滚只删除本次放入 `/data/usr` 的六个程序或依赖文件和一个看门狗状态目录，不修改只读根
+分区，也不删除原厂 systemd unit 或原厂 `basic.target.wants` 链接。先删文件、最后停止服务；
+停止 adbd 时当前 ADB 会断开，这是预期行为：
 
 ```bash
 adb -s 192.168.1.88:5555 shell '
 rm -f /data/usr/bin/adbd \
   /data/usr/libexec/ailabs-x1-adbd \
+  /data/usr/libexec/ailabs-x1-adbd-watchdog \
   /data/usr/lib/libcrypto.so.1.1 \
   /data/usr/lib/libbsd.so.0 \
   /data/usr/lib/libbsd.so.0.8.2
+rm -rf /data/usr/var/lib/ailabs-x1-adbd-watchdog
 systemctl stop android-tools-adbd.service
 '
 ```
