@@ -23,6 +23,7 @@ import java.net.DatagramPacket;
 import java.net.DatagramSocket;
 import java.net.InetSocketAddress;
 import java.net.Socket;
+import java.nio.charset.Charset;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
@@ -59,6 +60,8 @@ final class WifiController {
     private static final int VALIDATION_ATTEMPTS = 10;
     private static final long VALIDATION_INITIAL_DELAY_MS = 4_000L;
     private static final long VALIDATION_INTERVAL_MS = 2_000L;
+    private static final Charset UTF_8 = Charset.forName("UTF-8");
+    private static final String SUPPLICANT_CONFIG = "/data/misc/wifi/wpa_supplicant.conf";
 
     private final Context context;
     private final WifiManager wifi;
@@ -79,6 +82,7 @@ final class WifiController {
         if (action.isEmpty()) return stateJson(null);
         if (!"POST".equalsIgnoreCase(method)) return error("Wi-Fi 修改操作必须使用 POST");
         try {
+            if ("credentials".equals(action)) return credentials(params);
             if ("confirm".equals(action)) return confirmPending(value(params, K_TOKEN));
             if ("rollback".equals(action)) {
                 String token = value(params, K_TOKEN);
@@ -154,13 +158,14 @@ final class WifiController {
     }
 
     private String connect(Map<String, String> params) throws Exception {
-        String ssid = value(params, "ssid");
+        String ssid = rawValue(params, "ssid");
         if (ssid.isEmpty() || ssid.length() > 32) throw new IllegalArgumentException("SSID 不能为空且不能超过 32 字符");
-        String security = value(params, "security").toUpperCase();
-        if (security.isEmpty()) security = "WPA_PSK";
-        String password = value(params, "password");
+        String security = normalizeSecurity(value(params, "security"));
+        if ("EAP".equals(security))
+            throw new IllegalArgumentException("暂不支持企业级 EAP 网络");
+        String password = rawValue(params, "password");
 
-        WifiConfiguration config = findConfiguration(ssid);
+        WifiConfiguration config = findConfiguration(ssid, security);
         boolean existing = config != null;
         if (!existing) {
             config = new WifiConfiguration();
@@ -172,7 +177,7 @@ final class WifiController {
         } else if ("WEP".equals(security)) {
             if (!existing && password.isEmpty()) throw new IllegalArgumentException("WEP 网络需要密码");
             if (!password.isEmpty()) {
-                config.wepKeys[0] = quote(password);
+                config.wepKeys[0] = isRawWepKey(password) ? password : quote(password);
                 config.wepTxKeyIndex = 0;
                 config.allowedKeyManagement.clear();
                 config.allowedKeyManagement.set(WifiConfiguration.KeyMgmt.NONE);
@@ -182,7 +187,7 @@ final class WifiController {
         } else {
             if (!existing && password.length() < 8) throw new IllegalArgumentException("WPA 密码至少 8 位");
             if (!password.isEmpty()) {
-                config.preSharedKey = quote(password);
+                config.preSharedKey = isRawWpaPsk(password) ? password : quote(password);
                 config.allowedKeyManagement.clear();
                 config.allowedKeyManagement.set(WifiConfiguration.KeyMgmt.WPA_PSK);
             }
@@ -199,6 +204,53 @@ final class WifiController {
         wifi.reconnect();
         return "{\"ok\":" + enabled + ",\"message\":\"正在连接 " + esc(ssid)
                 + "\",\"networkId\":" + id + "}";
+    }
+
+    /**
+     * 只返回用户点选的一个已保存网络的密码。查询结果不进入扫描列表或日志。
+     * 部分 API 19 厂商框架会将 WifiConfiguration 密码替换为 "*"，此时通过本地
+     * UID 校验的 motou-rootd 读取 supplicant 配置，仍只选取同 SSID + 安全类型的一项。
+     */
+    private String credentials(Map<String, String> params) {
+        String ssid = rawValue(params, "ssid");
+        if (ssid.isEmpty() || ssid.length() > 32)
+            throw new IllegalArgumentException("SSID 不能为空且不能超过 32 字符");
+        String security = normalizeSecurity(value(params, "security"));
+        WifiConfiguration config = findConfiguration(ssid, security);
+        boolean saved = config != null;
+        String password = saved ? configurationPassword(config, security) : "";
+
+        if (saved && password.isEmpty() && ("WPA_PSK".equals(security)
+                || "WEP".equals(security))) {
+            SupplicantCredential fallback = readSupplicantCredential(ssid, security);
+            if (fallback != null) password = fallback.password;
+        }
+        boolean available = isUsablePassword(password);
+        if (!available) password = "";
+        return "{\"ok\":true,\"saved\":" + saved
+                + ",\"passwordAvailable\":" + available
+                + ",\"password\":\"" + esc(password) + "\"}";
+    }
+
+    private static String configurationPassword(WifiConfiguration config, String security) {
+        String password = "";
+        if ("WPA_PSK".equals(security)) {
+            password = decodeConfigValue(config.preSharedKey);
+        } else if ("WEP".equals(security) && config.wepKeys != null) {
+            int index = config.wepTxKeyIndex;
+            if (index >= 0 && index < config.wepKeys.length)
+                password = decodeConfigValue(config.wepKeys[index]);
+            if (!isUsablePassword(password)) {
+                for (String key : config.wepKeys) {
+                    String candidate = decodeConfigValue(key);
+                    if (isUsablePassword(candidate)) {
+                        password = candidate;
+                        break;
+                    }
+                }
+            }
+        }
+        return isUsablePassword(password) ? password : "";
     }
 
     /** 返回 networkId；-1=updateNetwork 拒绝，-2=保存或启用未完整成功。 */
@@ -652,6 +704,7 @@ final class WifiController {
                 return name != 0 ? name : a.security.compareTo(b.security);
             }
         });
+        Set<String> savedNetworks = configuredNetworkKeys();
 
         StringBuilder json = new StringBuilder();
         json.append("{\"ok\":true,\"enabled\":").append(wifi.isWifiEnabled())
@@ -682,7 +735,10 @@ final class WifiController {
                     .append("\",\"bssid\":\"").append(esc(scan.BSSID))
                     .append("\",\"level\":").append(scan.level)
                     .append(",\"security\":\"").append(esc(group.security))
-                    .append("\",\"apCount\":").append(group.apCount()).append('}');
+                    .append("\",\"apCount\":").append(group.apCount())
+                    .append(",\"saved\":")
+                    .append(savedNetworks.contains(networkKey(scan.SSID, group.security)))
+                    .append('}');
             if (count >= 40) break;
         }
         return json.append("]}").toString();
@@ -716,12 +772,24 @@ final class WifiController {
         return null;
     }
 
-    private WifiConfiguration findConfiguration(String ssid) {
+    private WifiConfiguration findConfiguration(String ssid, String security) {
         List<WifiConfiguration> configs = wifi.getConfiguredNetworks();
         if (configs != null) for (WifiConfiguration config : configs) {
-            if (ssid.equals(unquote(config.SSID))) return config;
+            if (ssid.equals(unquote(config.SSID))
+                    && security.equals(configurationSecurity(config))) return config;
         }
         return null;
+    }
+
+    private Set<String> configuredNetworkKeys() {
+        Set<String> keys = new HashSet<>();
+        List<WifiConfiguration> configs;
+        try { configs = wifi.getConfiguredNetworks(); } catch (Throwable t) { return keys; }
+        if (configs != null) for (WifiConfiguration config : configs) {
+            String ssid = unquote(config.SSID);
+            if (!ssid.isEmpty()) keys.add(networkKey(ssid, configurationSecurity(config)));
+        }
+        return keys;
     }
 
     private WifiConfiguration findConfiguration(int networkId, String ssid) {
@@ -733,6 +801,86 @@ final class WifiController {
             if (ssid.equals(unquote(config.SSID))) return config;
         }
         return null;
+    }
+
+    private SupplicantCredential readSupplicantCredential(String ssid, String security) {
+        RootCommandClient.Result result = RootCommandClient.execute(
+                "busybox cat " + SUPPLICANT_CONFIG + " 2>/dev/null");
+        if (!result.rootTransport || result.exitCode != 0 || result.timedOut()
+                || result.truncated()) return null;
+        return parseSupplicantCredential(result.output, ssid, security);
+    }
+
+    /** 解析 wpa_supplicant.conf；调用方只获得目标网络，不暴露其它配置。 */
+    private static SupplicantCredential parseSupplicantCredential(
+            String contents, String ssid, String security) {
+        SupplicantNetwork network = null;
+        String[] lines = contents == null ? new String[0] : contents.split("\\r?\\n");
+        for (String rawLine : lines) {
+            String line = rawLine.trim();
+            if (network == null) {
+                if (line.matches("network\\s*=\\s*\\{")) network = new SupplicantNetwork();
+                continue;
+            }
+            if ("}".equals(line)) {
+                if (ssid.equals(network.ssid()) && security.equals(network.security())) {
+                    String password = network.password(security);
+                    if (isUsablePassword(password)) return new SupplicantCredential(password);
+                }
+                network = null;
+                continue;
+            }
+            if (line.isEmpty() || line.startsWith("#")) continue;
+            int separator = line.indexOf('=');
+            if (separator <= 0) continue;
+            network.put(line.substring(0, separator).trim(),
+                    line.substring(separator + 1).trim());
+        }
+        return null;
+    }
+
+    private static final class SupplicantCredential {
+        final String password;
+        SupplicantCredential(String password) { this.password = password; }
+    }
+
+    private static final class SupplicantNetwork {
+        private final Map<String, String> fields = new HashMap<>();
+
+        void put(String key, String value) { fields.put(key, value); }
+
+        String ssid() { return decodeSupplicantSsid(fields.get("ssid")); }
+
+        String security() {
+            String keyMgmt = rawField("key_mgmt").toUpperCase();
+            if (keyMgmt.contains("WPA-EAP") || keyMgmt.contains("IEEE8021X")) return "EAP";
+            if (!rawField("psk").isEmpty() || keyMgmt.contains("WPA-PSK")) return "WPA_PSK";
+            for (int i = 0; i < 4; i++)
+                if (!rawField("wep_key" + i).isEmpty()) return "WEP";
+            return "OPEN";
+        }
+
+        String password(String security) {
+            if ("WPA_PSK".equals(security))
+                return decodeSupplicantSecret(fields.get("psk"));
+            if (!"WEP".equals(security)) return "";
+            int index = 0;
+            try { index = Integer.parseInt(rawField("wep_tx_keyidx")); }
+            catch (Throwable ignore) {}
+            if (index < 0 || index > 3) index = 0;
+            String password = decodeSupplicantSecret(fields.get("wep_key" + index));
+            if (isUsablePassword(password)) return password;
+            for (int i = 0; i < 4; i++) {
+                password = decodeSupplicantSecret(fields.get("wep_key" + i));
+                if (isUsablePassword(password)) return password;
+            }
+            return "";
+        }
+
+        private String rawField(String key) {
+            String value = fields.get(key);
+            return value == null ? "" : value.trim();
+        }
     }
 
     private static ProxyState readProxy(WifiConfiguration config) {
@@ -854,11 +1002,132 @@ final class WifiController {
         return "OPEN";
     }
 
-    private static String quote(String value) { return "\"" + value.replace("\"", "") + "\""; }
+    private static String normalizeSecurity(String raw) {
+        String security = raw == null ? "" : raw.trim().toUpperCase();
+        if (security.isEmpty() || "WPA".equals(security) || "WPA2".equals(security)
+                || "PSK".equals(security)) return "WPA_PSK";
+        if ("WPA_PSK".equals(security) || "WEP".equals(security)
+                || "OPEN".equals(security) || "EAP".equals(security)) return security;
+        throw new IllegalArgumentException("不支持的 Wi-Fi 安全类型");
+    }
+
+    private static String configurationSecurity(WifiConfiguration config) {
+        if (config.allowedKeyManagement != null) {
+            if (config.allowedKeyManagement.get(WifiConfiguration.KeyMgmt.WPA_PSK))
+                return "WPA_PSK";
+            if (config.allowedKeyManagement.get(WifiConfiguration.KeyMgmt.WPA_EAP)
+                    || config.allowedKeyManagement.get(WifiConfiguration.KeyMgmt.IEEE8021X))
+                return "EAP";
+        }
+        if (config.wepKeys != null) for (String key : config.wepKeys) {
+            if (key != null && !key.isEmpty()) return "WEP";
+        }
+        if (config.allowedAuthAlgorithms != null
+                && config.allowedAuthAlgorithms.get(WifiConfiguration.AuthAlgorithm.SHARED))
+            return "WEP";
+        return "OPEN";
+    }
+
+    private static String networkKey(String ssid, String security) {
+        return ssid + "\u0000" + security;
+    }
+
+    private static boolean isRawWpaPsk(String password) {
+        return password != null && password.matches("(?i)[0-9a-f]{64}");
+    }
+
+    private static boolean isRawWepKey(String password) {
+        return password != null && (password.length() == 10 || password.length() == 26
+                || password.length() == 58) && password.matches("(?i)[0-9a-f]+");
+    }
+
+    private static boolean isUsablePassword(String password) {
+        if (password == null || password.isEmpty()) return false;
+        String trimmed = password.trim();
+        if (trimmed.isEmpty() || "PASSWORD_MASK".equalsIgnoreCase(trimmed)
+                || "<masked>".equalsIgnoreCase(trimmed)) return false;
+        for (int i = 0; i < trimmed.length(); i++)
+            if (trimmed.charAt(i) != '*') return true;
+        return false;
+    }
+
+    private static String decodeConfigValue(String value) {
+        if (value == null) return "";
+        String trimmed = value.trim();
+        return trimmed.length() >= 2 && trimmed.startsWith("\"") && trimmed.endsWith("\"")
+                ? decodeQuotedValue(trimmed) : trimmed;
+    }
+
+    private static String decodeSupplicantSsid(String value) {
+        if (value == null) return "";
+        String trimmed = value.trim();
+        if (trimmed.length() >= 2 && trimmed.startsWith("\"") && trimmed.endsWith("\""))
+            return decodeQuotedValue(trimmed);
+        if (trimmed.length() >= 2 && (trimmed.length() & 1) == 0
+                && trimmed.matches("(?i)[0-9a-f]+")) {
+            byte[] bytes = new byte[trimmed.length() / 2];
+            for (int i = 0; i < bytes.length; i++)
+                bytes[i] = (byte) Integer.parseInt(trimmed.substring(i * 2, i * 2 + 2), 16);
+            return new String(bytes, UTF_8);
+        }
+        return trimmed;
+    }
+
+    private static String decodeSupplicantSecret(String value) {
+        if (value == null) return "";
+        String trimmed = value.trim();
+        return trimmed.length() >= 2 && trimmed.startsWith("\"") && trimmed.endsWith("\"")
+                ? decodeQuotedValue(trimmed) : trimmed;
+    }
+
+    private static String decodeQuotedValue(String quoted) {
+        StringBuilder decoded = new StringBuilder();
+        int end = quoted.length() - 1;
+        for (int i = 1; i < end; i++) {
+            char c = quoted.charAt(i);
+            if (c != '\\' || i + 1 >= end) {
+                decoded.append(c);
+                continue;
+            }
+            char escaped = quoted.charAt(++i);
+            if (escaped == 'n') decoded.append('\n');
+            else if (escaped == 'r') decoded.append('\r');
+            else if (escaped == 't') decoded.append('\t');
+            else if (escaped == 'e') decoded.append((char) 27);
+            else if (escaped == 'x' && i + 2 < end
+                    && isHex(quoted.charAt(i + 1)) && isHex(quoted.charAt(i + 2))) {
+                decoded.append((char) Integer.parseInt(quoted.substring(i + 1, i + 3), 16));
+                i += 2;
+            } else if (escaped >= '0' && escaped <= '7') {
+                int value = escaped - '0';
+                int count = 1;
+                while (count < 3 && i + 1 < end) {
+                    char next = quoted.charAt(i + 1);
+                    if (next < '0' || next > '7') break;
+                    value = value * 8 + (next - '0');
+                    i++;
+                    count++;
+                }
+                decoded.append((char) value);
+            } else decoded.append(escaped);
+        }
+        return decoded.toString();
+    }
+
+    private static boolean isHex(char value) {
+        return (value >= '0' && value <= '9') || (value >= 'a' && value <= 'f')
+                || (value >= 'A' && value <= 'F');
+    }
+
+    private static String quote(String value) {
+        return "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\"";
+    }
     private static String unquote(String value) {
         if (value == null || "<unknown ssid>".equals(value)) return "";
-        return value.length() >= 2 && value.startsWith("\"") && value.endsWith("\"")
-                ? value.substring(1, value.length() - 1) : value;
+        return decodeConfigValue(value);
+    }
+    private static String rawValue(Map<String, String> params, String key) {
+        String value = params.get(key); return value == null ? "" : value;
     }
     private static String value(Map<String, String> params, String key) {
         String value = params.get(key); return value == null ? "" : value.trim();
@@ -871,8 +1140,24 @@ final class WifiController {
     }
     private static String esc(String text) {
         if (text == null) return "";
-        return text.replace("\\", "\\\\").replace("\"", "\\\"")
-                .replace("\n", "\\n").replace("\r", "\\r");
+        StringBuilder escaped = new StringBuilder(text.length() + 16);
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (c == '\\') escaped.append("\\\\");
+            else if (c == '"') escaped.append("\\\"");
+            else if (c == '\b') escaped.append("\\b");
+            else if (c == '\f') escaped.append("\\f");
+            else if (c == '\n') escaped.append("\\n");
+            else if (c == '\r') escaped.append("\\r");
+            else if (c == '\t') escaped.append("\\t");
+            else if (c < 0x20) {
+                String hex = Integer.toHexString(c);
+                escaped.append("\\u");
+                for (int pad = hex.length(); pad < 4; pad++) escaped.append('0');
+                escaped.append(hex);
+            } else escaped.append(c);
+        }
+        return escaped.toString();
     }
     private static final class ProxyState {
         String mode = "NONE";

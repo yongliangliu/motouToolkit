@@ -8,8 +8,8 @@ TARGET=/system/priv-app/MotouRemote.apk
 TEMP=/system/priv-app/.MotouRemote.apk.new
 LOG=/data/local/tmp/motou-remote-system.install.log
 STATUS=/data/local/tmp/motou-remote-system.install.ok
-APK_SHA256=62895703e010d62e46c151fbdc39c9212af6fee46831e8592fb39db3eafac5e9
-PREVIOUS_APK_SHA256=a961a40379fdd804a5e8a1b9bed080ccc15e10c3f9bffb0b5eec6318b7ef3695
+APK_SHA256=7be672cad0505218ed4061463a3c29ca7cda9d3c45fda2183283dad26f9e808b
+PREVIOUS_APK_SHA256=62895703e010d62e46c151fbdc39c9212af6fee46831e8592fb39db3eafac5e9
 
 exec >"$LOG" 2>&1
 say() { echo "$(date '+%Y-%m-%d %H:%M:%S') $*"; }

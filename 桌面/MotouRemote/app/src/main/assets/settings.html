@@ -87,7 +87,7 @@
         <div class="fields">
           <div class="field"><label>SSID</label><input name="ssid" id="joinSsid" maxlength="32" required></div>
           <div class="field"><label>安全类型</label><select name="security" id="joinSecurity"><option value="WPA_PSK">WPA/WPA2</option><option value="OPEN">开放网络</option><option value="WEP">WEP</option></select></div>
-          <div class="field full"><label>密码（已保存的网络可留空）</label><input type="password" name="password" autocomplete="new-password"></div>
+          <div class="field full"><label>密码（已保存的网络会自动填入）</label><input type="password" name="password" id="joinPassword" autocomplete="off"></div>
         </div>
         <input type="hidden" name="mode" value="dhcp">
         <input type="hidden" name="proxyMode" value="NONE">
@@ -122,7 +122,7 @@
 </main>
 <div id="toast"></div>
 <script>
-  let btState = null, wifiState = null, toastTimer = null, btPoll = null, rollbackTimer = null;
+  let btState = null, wifiState = null, toastTimer = null, btPoll = null, rollbackTimer = null, joinRequest = 0;
   const $ = id => document.getElementById(id);
   const h = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   function toast(message, error) { const el=$('toast'); el.textContent=message; el.className='show'+(error?' error':''); clearTimeout(toastTimer); toastTimer=setTimeout(()=>el.className='',3600); }
@@ -168,7 +168,12 @@
     renderRollback();
     const list=$('wifiList'), nets=wifiState.networks||[];
     if(!nets.length){list.innerHTML='<div class="empty">点击“扫描”查找附近 Wi-Fi</div>';return;}
-    list.innerHTML=nets.map(n=>`<div class="device" onclick="openJoin('${encodeURIComponent(n.ssid)}','${n.security}')"><div class="icon">⌁</div><div class="info"><div class="name">${h(n.ssid)}${n.ssid===wifiState.ssid?'<span class="badge on">当前</span>':''}</div><div class="meta">${h(n.security)} · ${n.level} dBm${Number(n.apCount)>1?' · '+n.apCount+' 个接入点':''}</div></div><button>连接</button></div>`).join('');
+    list.innerHTML=nets.map(n=>{
+      const supported=n.security!=='EAP';
+      const attrs=supported?`data-ssid="${h(encodeURIComponent(n.ssid))}" data-security="${h(n.security)}" onclick="openJoin(this.dataset.ssid,this.dataset.security)"`:'';
+      const badges=(n.ssid===wifiState.ssid?'<span class="badge on">当前</span>':'')+(n.saved?'<span class="badge">已保存</span>':'');
+      return `<div class="device" ${attrs}><div class="icon">⌁</div><div class="info"><div class="name">${h(n.ssid)}${badges}</div><div class="meta">${h(n.security)} · ${n.level} dBm${Number(n.apCount)>1?' · '+n.apCount+' 个接入点':''}</div></div><button ${supported?'':'disabled'}>${supported?'连接':'不支持 EAP'}</button></div>`;
+    }).join('');
   }
   function renderRollback(){
     const box=$('rollbackBox');
@@ -183,8 +188,20 @@
     $('fProxyHost').value=wifiState.proxyHost||''; $('fProxyPort').value=wifiState.proxyPort||''; $('fProxyBypass').value=wifiState.proxyBypass||''; syncFields();
   }
   function syncFields(){ $('staticFields').hidden=$('ipMode').value!=='static'; $('proxyFields').hidden=$('proxyMode').value!=='STATIC'; }
-  function openJoin(encoded,security){ $('joinSsid').value=decodeURIComponent(encoded); $('joinSecurity').value=security==='OPEN'?'OPEN':security==='WEP'?'WEP':'WPA_PSK'; $('connectBox').hidden=false; $('connectBox').scrollIntoView({behavior:'smooth',block:'center'}); }
-  function closeJoin(){ $('connectBox').hidden=true; }
+  async function openJoin(encoded,security){
+    const request=++joinRequest, ssid=decodeURIComponent(encoded), password=$('joinPassword');
+    $('joinSsid').value=ssid; $('joinSecurity').value=security==='OPEN'?'OPEN':security==='WEP'?'WEP':'WPA_PSK'; password.value='';
+    password.placeholder=security==='OPEN'?'开放网络无需密码':'正在读取已保存密码…';
+    $('connectBox').hidden=false; $('connectBox').scrollIntoView({behavior:'smooth',block:'center'});
+    if(security==='OPEN')return;
+    try{
+      const result=await postForm('/wifi',{action:'credentials',ssid,security});
+      if(request!==joinRequest||$('joinSsid').value!==ssid||$('joinSecurity').value!==security)return;
+      if(result.passwordAvailable){password.value=result.password||'';password.placeholder='';toast('已自动填入保存的 Wi-Fi 密码');}
+      else {password.placeholder='请输入 Wi-Fi 密码';if(result.saved)toast('该网络已保存，但系统未提供可填入的密码',true);}
+    }catch(err){if(request===joinRequest){password.placeholder='请输入 Wi-Fi 密码';toast(err.message,true);}}
+  }
+  function closeJoin(){ joinRequest++; $('joinPassword').value=''; $('connectBox').hidden=true; }
   async function connectWifi(e){e.preventDefault();const data=Object.fromEntries(new FormData(e.target).entries());data.action='connect';try{await postForm('/wifi',data);closeJoin();setTimeout(loadWifi,5000);}catch(err){toast(err.message,true);} }
   async function wifiAction(action){try{wifiState=await postForm('/wifi',{action});renderWifi();if(action==='scan')setTimeout(()=>loadWifi(false),3500);}catch(e){toast(e.message,true);} }
   function toggleWifi(){if(wifiState&&wifiState.enabled&&!confirm('关闭 Wi-Fi 后遥控网页会立即断开，确定继续？'))return;wifiAction(wifiState&&wifiState.enabled?'disable':'enable');}
