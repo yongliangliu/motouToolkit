@@ -79,6 +79,10 @@ ODEX 补丁安装前会为原始文件创建设备端备份，所有写入均有
 配置通过 API 19 的 `WifiConfiguration.ipAssignment`、`linkProperties` 和
 `proxySettings` 持久化，不是一次性 `ip route` 或 `setprop`。
 
+扫描列表按 `SSID + security` 去重。同一网络由多个 BSSID、Mesh 节点或双频接入点广播时，
+只显示信号最强的一条，并通过 `apCount` 返回被合并的接入点数量；同名但安全类型不同的
+网络不会合并。
+
 ## 自动验证和回滚
 
 应用新配置前，程序会持久化修改前的 networkId、SSID、IP 模式、IP/掩码/网关/DNS 和

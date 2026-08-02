@@ -28,8 +28,10 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 /** API 19/YunOS Wi-Fi 配置管理，包含 DHCP、静态 IPv4、DNS 和 HTTP 代理。 */
@@ -626,13 +628,29 @@ final class WifiController {
                 ? Math.max(0L, (rollbackDeadline - System.currentTimeMillis() + 999L) / 1000L)
                 : 0L;
 
-        List<ScanResult> scans = new ArrayList<>();
+        Map<String, ScanGroup> scanGroups = new HashMap<>();
         try {
             List<ScanResult> found = wifi.getScanResults();
-            if (found != null) scans.addAll(found);
+            if (found != null) for (ScanResult scan : found) {
+                if (scan == null || scan.SSID == null || scan.SSID.isEmpty()) continue;
+                String security = security(scan.capabilities);
+                String key = scan.SSID + "\u0000" + security;
+                ScanGroup group = scanGroups.get(key);
+                if (group == null) {
+                    group = new ScanGroup(security);
+                    scanGroups.put(key, group);
+                }
+                group.add(scan);
+            }
         } catch (Throwable ignore) {}
-        Collections.sort(scans, new Comparator<ScanResult>() {
-            @Override public int compare(ScanResult a, ScanResult b) { return b.level - a.level; }
+        List<ScanGroup> scans = new ArrayList<>(scanGroups.values());
+        Collections.sort(scans, new Comparator<ScanGroup>() {
+            @Override public int compare(ScanGroup a, ScanGroup b) {
+                int level = b.strongest.level - a.strongest.level;
+                if (level != 0) return level;
+                int name = a.strongest.SSID.compareToIgnoreCase(b.strongest.SSID);
+                return name != 0 ? name : a.security.compareTo(b.security);
+            }
         });
 
         StringBuilder json = new StringBuilder();
@@ -657,16 +675,34 @@ final class WifiController {
         if (message != null) json.append(",\"message\":\"").append(esc(message)).append('"');
         json.append(",\"networks\":[");
         int count = 0;
-        for (ScanResult scan : scans) {
-            if (scan.SSID == null || scan.SSID.isEmpty()) continue;
+        for (ScanGroup group : scans) {
+            ScanResult scan = group.strongest;
             if (count++ > 0) json.append(',');
             json.append("{\"ssid\":\"").append(esc(scan.SSID))
                     .append("\",\"bssid\":\"").append(esc(scan.BSSID))
                     .append("\",\"level\":").append(scan.level)
-                    .append(",\"security\":\"").append(esc(security(scan.capabilities))).append("\"}");
+                    .append(",\"security\":\"").append(esc(group.security))
+                    .append("\",\"apCount\":").append(group.apCount()).append('}');
             if (count >= 40) break;
         }
         return json.append("]}").toString();
+    }
+
+    /** 同一 SSID + 安全类型只显示一次，BSSID 保留信号最强项并统计实际接入点数。 */
+    private static final class ScanGroup {
+        final String security;
+        final Set<String> bssids = new HashSet<>();
+        ScanResult strongest;
+
+        ScanGroup(String security) { this.security = security; }
+
+        void add(ScanResult scan) {
+            if (scan.BSSID != null && !scan.BSSID.isEmpty())
+                bssids.add(scan.BSSID.toUpperCase());
+            if (strongest == null || scan.level > strongest.level) strongest = scan;
+        }
+
+        int apCount() { return Math.max(1, bssids.size()); }
     }
 
     private WifiConfiguration currentConfiguration() {

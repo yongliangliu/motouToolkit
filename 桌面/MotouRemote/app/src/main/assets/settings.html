@@ -168,7 +168,7 @@
     renderRollback();
     const list=$('wifiList'), nets=wifiState.networks||[];
     if(!nets.length){list.innerHTML='<div class="empty">点击“扫描”查找附近 Wi-Fi</div>';return;}
-    list.innerHTML=nets.map(n=>`<div class="device" onclick="openJoin('${encodeURIComponent(n.ssid)}','${n.security}')"><div class="icon">⌁</div><div class="info"><div class="name">${h(n.ssid)}${n.ssid===wifiState.ssid?'<span class="badge on">当前</span>':''}</div><div class="meta">${h(n.security)} · ${n.level} dBm</div></div><button>连接</button></div>`).join('');
+    list.innerHTML=nets.map(n=>`<div class="device" onclick="openJoin('${encodeURIComponent(n.ssid)}','${n.security}')"><div class="icon">⌁</div><div class="info"><div class="name">${h(n.ssid)}${n.ssid===wifiState.ssid?'<span class="badge on">当前</span>':''}</div><div class="meta">${h(n.security)} · ${n.level} dBm${Number(n.apCount)>1?' · '+n.apCount+' 个接入点':''}</div></div><button>连接</button></div>`).join('');
   }
   function renderRollback(){
     const box=$('rollbackBox');
