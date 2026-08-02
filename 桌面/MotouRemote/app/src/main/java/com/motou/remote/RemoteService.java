@@ -35,6 +35,7 @@ public class RemoteService extends Service {
 
     private RemoteHttpServer httpServer;
     private MotouController controller;
+    private ProvisioningHotspotController provisioningHotspot;
     private PowerManager.WakeLock wakeLock;
 
     // HomeShell 的 MainActivity 是原厂桌面；DLNA/Miracast 是同包内的其它 Activity，必须允许显示。
@@ -56,6 +57,8 @@ public class RemoteService extends Service {
         startForegroundCompat();
         acquireWakeLock();
         scheduleHeartbeat(this);
+        provisioningHotspot = ProvisioningHotspotController.get(this);
+        provisioningHotspot.start();
         // 发现 controlURL + 启动 HTTP 服务，放到后台线程避免阻塞主线程
         new Thread(() -> {
             controller.discoverUrls();
@@ -106,6 +109,7 @@ public class RemoteService extends Service {
         if (guardHandler != null) guardHandler.removeCallbacks(foregroundGuardTask);
         if (bootHomeHandler != null) bootHomeHandler.removeCallbacks(bootHomeLaunchTask);
         if (httpServer != null) httpServer.stop();
+        if (provisioningHotspot != null) provisioningHotspot.stop();
         if (wakeLock != null && wakeLock.isHeld()) wakeLock.release();
         super.onDestroy();
     }

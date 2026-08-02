@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#101218">
-<title>蓝牙与 Wi-Fi · 魔投</title>
+<title>蓝牙、Wi-Fi 与配网热点 · 魔投</title>
 <style>
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
   :root { color-scheme: dark; --bg:#101218; --card:#1b1e27; --line:#303542; --text:#f3f5fa; --muted:#9ca5b7; --blue:#5d8cff; --green:#45c779; --red:#ff6670; }
@@ -54,7 +54,7 @@
 <body>
 <header>
   <a href="/" aria-label="返回遥控器">‹</a>
-  <div><h1>蓝牙与 Wi-Fi</h1><p>MagicCast 系统连接设置</p></div>
+  <div><h1>蓝牙、Wi-Fi 与配网热点</h1><p>MagicCast 系统连接设置</p></div>
 </header>
 <main>
   <section class="card">
@@ -63,6 +63,20 @@
       <div class="actions"><button id="btToggle" onclick="toggleBluetooth()">开关</button><button class="primary" onclick="btAction('scan')">扫描</button></div>
     </div>
     <div class="list" id="btList"><div class="empty">正在读取蓝牙设备…</div></div>
+  </section>
+
+  <section class="card">
+    <div class="titlebar">
+      <div><h2>常驻配网热点</h2><div class="subtitle" id="hotspotSummary">读取状态…</div></div>
+      <div class="actions"><button id="hotspotToggle" onclick="toggleHotspot()">开关</button><button id="hotspotRestart" class="primary" onclick="hotspotAction('restart')">重建</button></div>
+    </div>
+    <div class="statusgrid">
+      <div class="stat"><label>SSID</label><strong id="hotspotSsid">—</strong></div>
+      <div class="stat"><label>密码</label><strong id="hotspotPassword">—</strong></div>
+      <div class="stat"><label>配网地址</label><strong id="hotspotAddress">—</strong></div>
+      <div class="stat"><label>运行状态</label><strong id="hotspotStatus">—</strong></div>
+    </div>
+    <div class="warn">新设备先连接此热点，再用浏览器打开上方“配网地址”。即使盒子还没有连接路由器，也可以进入本页选择 Wi-Fi。遇到其它 P2P/Miracast 组时，配网热点会暂停而不抢占投屏。</div>
   </section>
 
   <section class="card">
@@ -122,7 +136,7 @@
 </main>
 <div id="toast"></div>
 <script>
-  let btState = null, wifiState = null, toastTimer = null, btPoll = null, rollbackTimer = null, joinRequest = 0;
+  let btState = null, wifiState = null, hotspotState = null, toastTimer = null, btPoll = null, rollbackTimer = null, joinRequest = 0;
   const $ = id => document.getElementById(id);
   const h = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   function toast(message, error) { const el=$('toast'); el.textContent=message; el.className='show'+(error?' error':''); clearTimeout(toastTimer); toastTimer=setTimeout(()=>el.className='',3600); }
@@ -156,6 +170,28 @@
   async function btAction(action) { try { btState=await postForm('/bluetooth',{action}); renderBluetooth(); if(action==='scan'){clearInterval(btPoll);btPoll=setInterval(loadBluetooth,2500);setTimeout(()=>{clearInterval(btPoll);btPoll=null;},18000);} } catch(e){toast(e.message,true);} }
   function toggleBluetooth(){ btAction(btState&&btState.enabled?'disable':'enable'); }
   async function btDevice(action,mac){ if(action==='unpair'&&!confirm('确定取消该设备配对？'))return; try{btState=await postForm('/bluetooth',{action,mac});renderBluetooth();setTimeout(loadBluetooth,2500);}catch(e){toast(e.message,true);} }
+
+  async function loadHotspot(){
+    try{hotspotState=await getJson('/hotspot');renderHotspot();}
+    catch(e){$('hotspotSummary').textContent='读取失败';}
+  }
+  function renderHotspot(){
+    const statusNames={active:'已广播',starting:'启动中',preparing:'准备中',creating:'建立中','waiting-group-info':'等待网络','external-group':'投屏组占用',disabled:'已关闭','p2p-disabled':'P2P 不可用','create-failed':'建立失败'};
+    const status=statusNames[hotspotState.status]||hotspotState.status||'未知';
+    $('hotspotSummary').textContent=hotspotState.active?`热点已常驻 · ${hotspotState.address}`:(hotspotState.error?`${status} · ${hotspotState.error}`:status);
+    $('hotspotToggle').textContent=hotspotState.enabled?'关闭':'开启';
+    $('hotspotRestart').disabled=!hotspotState.enabled;
+    $('hotspotSsid').textContent=hotspotState.actualSsid||hotspotState.ssid||'—';
+    $('hotspotPassword').textContent=hotspotState.password||'—';
+    $('hotspotAddress').textContent=hotspotState.address||'—';
+    $('hotspotStatus').textContent=status;
+  }
+  async function hotspotAction(action){
+    if(action==='disable'&&!confirm('关闭后，尚未联网的手机将无法打开本配网页。确定继续？'))return;
+    try{hotspotState=await postForm('/hotspot',{action});renderHotspot();setTimeout(loadHotspot,2500);}
+    catch(e){toast(e.message,true);}
+  }
+  function toggleHotspot(){hotspotAction(hotspotState&&hotspotState.enabled?'disable':'enable');}
 
   async function loadWifi(fill) {
     try { wifiState=await getJson('/wifi'); renderWifi(); if(fill!==false) fillNetworkForm(); }
@@ -207,7 +243,7 @@
   function toggleWifi(){if(wifiState&&wifiState.enabled&&!confirm('关闭 Wi-Fi 后遥控网页会立即断开，确定继续？'))return;wifiAction(wifiState&&wifiState.enabled?'disable':'enable');}
   async function applyNetwork(e){e.preventDefault();const data=Object.fromEntries(new FormData(e.target).entries());data.action='apply';if(!confirm('保存后 Wi-Fi 会重连，并由盒子自动检测；网络不可用会自行恢复。确定继续？'))return;try{wifiState=await postForm('/wifi',data);renderWifi();if(data.mode==='static'&&data.ip)toast(`配置成功后请使用 ${data.ip}:9999 访问；失败会自动恢复`);setTimeout(()=>loadWifi(false),5000);}catch(err){toast('连接正在切换；盒子会自动验证，失败时无需操作即可恢复',false);} }
   async function restoreDhcp(){if(!confirm('恢复 DHCP 并清除手动代理？'))return;try{await postForm('/wifi',{action:'dhcp',proxyMode:'NONE'});setTimeout(loadWifi,5000);}catch(err){toast('Wi-Fi 正在重连，请稍后刷新',false);} }
-  loadBluetooth(); loadWifi();
+  loadBluetooth(); loadHotspot(); loadWifi(); setInterval(loadHotspot,5000);
 </script>
 </body>
 </html>

@@ -14,6 +14,7 @@ class Net {
         try {
             Enumeration<NetworkInterface> ifaces = NetworkInterface.getNetworkInterfaces();
             String fallback = null;
+            String p2pFallback = null;
             while (ifaces.hasMoreElements()) {
                 NetworkInterface ni = ifaces.nextElement();
                 if (!ni.isUp() || ni.isLoopback()) continue;
@@ -22,6 +23,11 @@ class Net {
                     InetAddress a = addrs.nextElement();
                     if (a.isLoopbackAddress() || !(a instanceof Inet4Address)) continue;
                     String ip = a.getHostAddress();
+                    // 有上联 Wi-Fi 时优先显示 wlan0；只剩配网热点时才显示 P2P 网关。
+                    if (ni.getName().startsWith("p2p")) {
+                        if (p2pFallback == null) p2pFallback = ip;
+                        continue;
+                    }
                     // 优先返回常见局域网网段
                     if (ip.startsWith("192.168.") || ip.startsWith("10.")
                             || ip.startsWith("172.")) {
@@ -31,6 +37,7 @@ class Net {
                 }
             }
             if (fallback != null) return fallback;
+            if (p2pFallback != null) return p2pFallback;
         } catch (Exception ignore) {
         }
         return "127.0.0.1";

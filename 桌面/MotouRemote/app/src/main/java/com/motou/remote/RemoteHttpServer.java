@@ -54,6 +54,7 @@ class RemoteHttpServer {
     private final ApkInstaller installer;
     private final BluetoothController bluetooth;
     private final WifiController wifi;
+    private final ProvisioningHotspotController hotspot;
 
     RemoteHttpServer(Context ctx, MotouController ctrl, int port) {
         this.ctx = ctx.getApplicationContext();
@@ -62,6 +63,7 @@ class RemoteHttpServer {
         this.installer = new ApkInstaller(this.ctx);
         this.bluetooth = new BluetoothController(this.ctx);
         this.wifi = new WifiController(this.ctx);
+        this.hotspot = ProvisioningHotspotController.get(this.ctx);
     }
 
     synchronized void start() throws IOException {
@@ -154,6 +156,11 @@ class RemoteHttpServer {
         if (path.equals("/wifi")) {
             Map<String, String> params = formParams(method, qs, headers, body);
             sendJson(out, 200, wifi.handle(method, params));
+            return;
+        }
+        if (path.equals("/hotspot")) {
+            Map<String, String> params = formParams(method, qs, headers, body);
+            sendJson(out, 200, hotspot.handle(method, params));
             return;
         }
         if (path.equals("/key")) {
@@ -672,6 +679,11 @@ class RemoteHttpServer {
                     "application/json", "system Wi-Fi API", "true",
                     "Wi-Fi 扫描结果按 SSID+安全类型合并并保留最强 BSSID；支持已保存密码自动填入、连接、DHCP/静态 IPv4、掩码、网关、DNS、HTTP 代理及断网自动回滚；HTTP 无鉴权，credentials 会返回敏感凭据",
                     "GET state（networks 含 ssid,bssid,level,security,apCount,saved）；POST action=credentials|enable|disable|scan|connect|forget|dhcp|apply|confirm|rollback；credentials 返回 saved,passwordAvailable,password"},
+            {"GET/POST", "/hotspot", "", "action",
+                    "GET 读取常驻配网热点状态；POST application/x-www-form-urlencoded，action=enable|disable|restart",
+                    "application/json", "Wi-Fi P2P GO + motou-rootd vendor properties", "true",
+                    "保活 connect_name + -pz 配网热点，固定密码 12345678；已有其它 P2P/Miracast 组时暂停且不覆盖",
+                    "GET state；POST action=enable|disable|restart；返回 active,ssid,password,address,status,error"},
             {"GET", "/key", "", "name", "query name，必填", "application/json", "device control SOAP", "true",
                     "发送预置遥控按键", "name=UP|DOWN|LEFT|RIGHT|OK|BACK|HOME|MENU|VOLUP|VOLDOWN|POWER"},
             {"GET", "/code", "", "n", "query n，必填，范围 0-255", "application/json", "device control SOAP", "true",
@@ -723,10 +735,11 @@ class RemoteHttpServer {
         };
 
         StringBuilder sb = new StringBuilder();
-        sb.append("{\"ok\":true,\"service\":\"motou-remote\",\"schemaVersion\":3,\"port\":")
+        sb.append("{\"ok\":true,\"service\":\"motou-remote\",\"schemaVersion\":4,\"port\":")
           .append(port).append(",\"binding\":\"0.0.0.0\",\"authentication\":\"none\"")
           .append(",\"package\":\"").append(jsonEsc(ctx.getPackageName())).append("\"")
           .append(",\"homePolicy\":\"motou-launcher-with-homeshell-casting\"")
+          .append(",\"provisioningHotspot\":\"persistent-wifi-p2p-go\"")
           .append(",\"rootTransport\":\"motou-rootd\",\"endpointCount\":")
           .append(eps.length)
           .append(",\"warning\":\"能访问本端口的客户端可调用所有接口，包括 /exec root 命令\"")
