@@ -667,7 +667,7 @@ class RemoteHttpServer {
             {"GET", "/tools", "/tools.html", "", "无", "text/html; charset=utf-8", "app", "false",
                     "管理员工具页", "读取页面"},
             {"GET", "/settings", "/settings.html", "", "无", "text/html; charset=utf-8", "app", "false",
-                    "蓝牙与 Wi-Fi 设置页", "读取页面"},
+                    "蓝牙、Wi-Fi 与配网热点设置页", "读取页面"},
             {"GET/POST", "/bluetooth", "", "action,mac",
                     "GET 无参数读取状态；POST application/x-www-form-urlencoded，action 必填，设备操作需 mac",
                     "application/json", "system Bluetooth API + MediaTek profile manager", "true",
@@ -681,9 +681,9 @@ class RemoteHttpServer {
                     "GET state（networks 含 ssid,bssid,level,security,apCount,saved）；POST action=credentials|enable|disable|scan|connect|forget|dhcp|apply|confirm|rollback；credentials 返回 saved,passwordAvailable,password"},
             {"GET/POST", "/hotspot", "", "action",
                     "GET 读取常驻配网热点状态；POST application/x-www-form-urlencoded，action=enable|disable|restart",
-                    "application/json", "Wi-Fi P2P GO + motou-rootd vendor properties", "true",
-                    "保活 connect_name + -pz 配网热点，固定密码 12345678；已有其它 P2P/Miracast 组时暂停且不覆盖",
-                    "GET state；POST action=enable|disable|restart；返回 active,ssid,password,address,status,error"},
+                    "application/json", "Wi-Fi P2P GO + motou-rootd + p2p0 captive portal", "true",
+                    "保活 connect_name + -pz 配网热点，固定密码 12345678；通配 DNS 与仅限 p2p0 的 HTTP 重定向触发系统配网门户；已有其它 P2P/Miracast 组时暂停且不覆盖",
+                    "GET state；POST action=enable|disable|restart；返回热点状态、portalUrl、friendlyUrl、captivePortalReady、门户监听/规则及请求计数"},
             {"GET", "/key", "", "name", "query name，必填", "application/json", "device control SOAP", "true",
                     "发送预置遥控按键", "name=UP|DOWN|LEFT|RIGHT|OK|BACK|HOME|MENU|VOLUP|VOLDOWN|POWER"},
             {"GET", "/code", "", "n", "query n，必填，范围 0-255", "application/json", "device control SOAP", "true",
@@ -735,11 +735,12 @@ class RemoteHttpServer {
         };
 
         StringBuilder sb = new StringBuilder();
-        sb.append("{\"ok\":true,\"service\":\"motou-remote\",\"schemaVersion\":4,\"port\":")
+        sb.append("{\"ok\":true,\"service\":\"motou-remote\",\"schemaVersion\":5,\"port\":")
           .append(port).append(",\"binding\":\"0.0.0.0\",\"authentication\":\"none\"")
           .append(",\"package\":\"").append(jsonEsc(ctx.getPackageName())).append("\"")
           .append(",\"homePolicy\":\"motou-launcher-with-homeshell-casting\"")
           .append(",\"provisioningHotspot\":\"persistent-wifi-p2p-go\"")
+          .append(",\"captivePortal\":\"automatic-p2p-only\"")
           .append(",\"rootTransport\":\"motou-rootd\",\"endpointCount\":")
           .append(eps.length)
           .append(",\"warning\":\"能访问本端口的客户端可调用所有接口，包括 /exec root 命令\"")

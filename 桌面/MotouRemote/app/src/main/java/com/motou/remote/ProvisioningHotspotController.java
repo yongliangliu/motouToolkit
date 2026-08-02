@@ -58,6 +58,7 @@ final class ProvisioningHotspotController extends BroadcastReceiver
     private final Context context;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final SharedPreferences preferences;
+    private final CaptivePortalController captivePortal = new CaptivePortalController();
 
     private volatile boolean started;
     private volatile boolean enabled;
@@ -106,6 +107,7 @@ final class ProvisioningHotspotController extends BroadcastReceiver
             lastError = "register receiver: " + t;
         }
         initializeManager();
+        captivePortal.start();
         handler.removeCallbacks(watchdog);
         handler.postDelayed(watchdog, START_DELAY_MS);
     }
@@ -118,6 +120,7 @@ final class ProvisioningHotspotController extends BroadcastReceiver
             context.unregisterReceiver(this);
         } catch (Throwable ignore) {
         }
+        captivePortal.stop();
         // 服务因低内存重启时不拆掉已建立的配网组，减少热点断档。
         status = enabled && active ? "active" : "stopped";
     }
@@ -218,10 +221,12 @@ final class ProvisioningHotspotController extends BroadcastReceiver
             p2pAddress = findP2pAddress();
             if (ownedGroup) {
                 status = "active";
+                captivePortal.activate(p2pInterface);
                 // WifiP2pGroup 在这个厂商框架中保留随机初始值，真实 GO 密码以
                 // wpa_supplicant p2p_get_passphrase 为准。
                 if (!actualSsid.equals(verifiedPassphraseSsid)) verifyRuntimePassphrase(actualSsid);
             } else {
+                captivePortal.deactivate();
                 actualPassword = "";
                 verifiedPassphraseSsid = "";
                 status = "external-group";
@@ -237,6 +242,7 @@ final class ProvisioningHotspotController extends BroadcastReceiver
         p2pInterface = "";
         p2pAddress = "";
         verifiedPassphraseSsid = "";
+        captivePortal.deactivate();
         if (createInFlight || SystemClock.elapsedRealtime() < nextCreateAt) return;
         createProvisioningGroup();
     }
@@ -335,6 +341,7 @@ final class ProvisioningHotspotController extends BroadcastReceiver
         }
         status = "restarting";
         active = false;
+        captivePortal.deactivate();
         try {
             manager.removeGroup(channel, new WifiP2pManager.ActionListener() {
                 @Override public void onSuccess() { scheduleCreateAfterRemoval(); }
@@ -359,6 +366,7 @@ final class ProvisioningHotspotController extends BroadcastReceiver
     }
 
     private void disableOwnedGroup() {
+        captivePortal.deactivate();
         new Thread(new Runnable() {
             @Override public void run() {
                 RootCommandClient.execute("/system/bin/setprop dongle.P2PGO off");
@@ -392,6 +400,7 @@ final class ProvisioningHotspotController extends BroadcastReceiver
         p2pInterface = "";
         p2pAddress = "";
         verifiedPassphraseSsid = "";
+        captivePortal.deactivate();
         status = "disabled";
     }
 
@@ -514,6 +523,17 @@ final class ProvisioningHotspotController extends BroadcastReceiver
                 + ",\"interface\":\"" + json(p2pInterface) + "\""
                 + ",\"address\":\"" + json(address + ":9999") + "\""
                 + ",\"settingsPath\":\"/settings\""
+                + ",\"captivePortalReady\":" + captivePortal.isReady()
+                + ",\"captivePortalStatus\":\"" + json(captivePortal.getStatus()) + "\""
+                + ",\"portalUrl\":\"" + json(CaptivePortalController.PORTAL_URL) + "\""
+                + ",\"friendlyUrl\":\"" + json(CaptivePortalController.FRIENDLY_URL) + "\""
+                + ",\"portalDnsListening\":" + captivePortal.dnsListening()
+                + ",\"portalRedirectListening\":" + captivePortal.redirectListening()
+                + ",\"portalRulesActive\":" + captivePortal.areRulesActive()
+                + ",\"portalDnsQueries\":" + captivePortal.getDnsQueries()
+                + ",\"portalHttpRedirects\":" + captivePortal.getHttpRedirects()
+                + ",\"portalLastClientAt\":" + captivePortal.getLastClientAt()
+                + ",\"portalError\":\"" + json(captivePortal.getLastError()) + "\""
                 + ",\"lastCheckedAt\":" + lastCheckedAt
                 + ",\"error\":\"" + json(lastError) + "\"}";
     }

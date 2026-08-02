@@ -114,7 +114,7 @@ Manifest 已设置 `android:persistent="true"`。当前 APK 同时写入：
 
 ```text
 /system/priv-app/MotouRemote.apk
-SHA-256 a2ac232d6b13091d34a98ef0a14dd2c29ae5cef96411577cbbfed96576867929
+SHA-256 8f26d87886a6063b31e0a972d9d024725b549f38c371dbb391fcd4c085308063
 ```
 
 `tools/install_motou_remote_system.sh` 只写入哈希匹配的 APK，不自动重启；
@@ -122,7 +122,7 @@ SHA-256 a2ac232d6b13091d34a98ef0a14dd2c29ae5cef96411577cbbfed96576867929
 
 ## HTTP 接口自描述
 
-`GET /health` 是端口 9999 的完整机器可读接口目录。`schemaVersion=4` 当前列出 26 个
+`GET /health` 是端口 9999 的完整机器可读接口目录。`schemaVersion=5` 当前列出 26 个
 主路径，并为每个接口返回：
 
 - 兼容旧客户端的 `method`、`path`、`params`、`desc`；
@@ -142,19 +142,26 @@ curl http://192.168.1.46:9999/health
 ## 常驻首次配网热点
 
 MotouRemote 默认建立并保活与原厂配网兼容的 Wi-Fi Direct Group Owner。它不依赖盒子先连上
-路由器，手机连入后可直接访问本地配置页：
+路由器。手机连入后，Android/iOS/Windows 的强制门户探测会自动打开本地配置页：
 
 ```text
 SSID       connect_name + "-pz"（46 设备当前为 motou(261)-pz）
 密码       12345678
 盒子地址   192.168.49.1:9999
 配置页     http://192.168.49.1:9999/settings
+易记入口   http://motou.setup
 ```
+
+门户仅对本项目拥有的 `p2p0` 配网组生效：root daemon 安装两条可精确回滚的 NAT 规则，把
+来自 `p2p0` 的 UDP/53 转到 MotouRemote 的通配 DNS（10053），把 TCP/80 转到门户跳转器
+（10080）。任意系统联网探针或 `motou.setup` 都会先解析到 `192.168.49.1`，再收到指向
+`http://192.168.49.1:9999/settings` 的 `302`。因此首次配网即使完全没有上联网，也能触发
+系统弹窗；不修改 `wlan0`、路由器 DNS 或盒子上其它应用的流量。
 
 控制器每 15 秒检查一次 P2P 组，组意外消失后自动重建；MotouRemote 服务因低内存重启时不主动
 拆组。若 HomeShell/Miracast 已建立其它 P2P 组，控制器报告 `external-group` 并暂停重建，不删除、
-不覆盖正在使用的投屏组。上联 `wlan0` 与 P2P `192.168.49.1` 可以同时存在，桌面右下角仍优先
-显示上联 Wi-Fi 的 IP。
+不覆盖正在使用的投屏组，并同步删除门户 NAT 规则；配网组恢复后再自动装回。上联 `wlan0` 与
+P2P `192.168.49.1` 可以同时存在，桌面右下角仍优先显示上联 Wi-Fi 的 IP。
 
 状态及人工控制：
 
@@ -167,7 +174,9 @@ curl -X POST -d action=enable http://192.168.1.46:9999/hotspot
 
 `disable` 会持久保存，直到再次 `enable`；默认值为启用。`actualPassword` 由 root daemon 调用
 `wpa_cli ... p2p_get_passphrase` 从运行中的 GO 读取，用于确认底层真实密码，而不是采用该固件
-`WifiP2pGroup.getPassphrase()` 中可能残留的随机缓存值。
+`WifiP2pGroup.getPassphrase()` 中可能残留的随机缓存值。`/hotspot` 同时返回
+`captivePortalReady`、门户监听/规则状态、DNS/HTTP 请求计数、最后访问时间和独立错误信息，
+便于确认手机是否真正触发了自动弹窗。
 
 ## HTTP 暴露边界
 

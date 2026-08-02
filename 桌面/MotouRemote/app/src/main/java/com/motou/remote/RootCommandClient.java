@@ -21,7 +21,8 @@ final class RootCommandClient {
 
     private RootCommandClient() {}
 
-    static Result execute(String command) {
+    // rootd processes one command at a time; serialize callers from HTTP and background guards.
+    static synchronized Result execute(String command) {
         if (command == null || command.trim().isEmpty()) {
             return Result.transportError("empty command");
         }

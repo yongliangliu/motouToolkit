@@ -74,9 +74,10 @@
       <div class="stat"><label>SSID</label><strong id="hotspotSsid">—</strong></div>
       <div class="stat"><label>密码</label><strong id="hotspotPassword">—</strong></div>
       <div class="stat"><label>配网地址</label><strong id="hotspotAddress">—</strong></div>
+      <div class="stat"><label>自动弹出</label><strong id="hotspotPortal">—</strong></div>
       <div class="stat"><label>运行状态</label><strong id="hotspotStatus">—</strong></div>
     </div>
-    <div class="warn">新设备先连接此热点，再用浏览器打开上方“配网地址”。即使盒子还没有连接路由器，也可以进入本页选择 Wi-Fi。遇到其它 P2P/Miracast 组时，配网热点会暂停而不抢占投屏。</div>
+    <div class="warn">新设备连接此热点后会自动弹出本配置页，无需记 IP；若系统没有弹窗，浏览器打开 <b>motou.setup</b> 即可。即使盒子还没有连接路由器也能配网。遇到其它 P2P/Miracast 组时，配网热点会暂停而不抢占投屏。</div>
   </section>
 
   <section class="card">
@@ -177,6 +178,7 @@
   }
   function renderHotspot(){
     const statusNames={active:'已广播',starting:'启动中',preparing:'准备中',creating:'建立中','waiting-group-info':'等待网络','external-group':'投屏组占用',disabled:'已关闭','p2p-disabled':'P2P 不可用','create-failed':'建立失败'};
+    const portalNames={ready:'已启用',standby:'待热点启动',installing:'配置中',removing:'切换中',stopped:'已停止','listener-failed':'监听失败','rules-failed':'规则失败'};
     const status=statusNames[hotspotState.status]||hotspotState.status||'未知';
     $('hotspotSummary').textContent=hotspotState.active?`热点已常驻 · ${hotspotState.address}`:(hotspotState.error?`${status} · ${hotspotState.error}`:status);
     $('hotspotToggle').textContent=hotspotState.enabled?'关闭':'开启';
@@ -184,6 +186,7 @@
     $('hotspotSsid').textContent=hotspotState.actualSsid||hotspotState.ssid||'—';
     $('hotspotPassword').textContent=hotspotState.password||'—';
     $('hotspotAddress').textContent=hotspotState.address||'—';
+    $('hotspotPortal').textContent=hotspotState.captivePortalReady?'连接后自动打开':(portalNames[hotspotState.captivePortalStatus]||hotspotState.captivePortalStatus||'准备中');
     $('hotspotStatus').textContent=status;
   }
   async function hotspotAction(action){
