@@ -114,7 +114,7 @@ Manifest 已设置 `android:persistent="true"`。当前 APK 同时写入：
 
 ```text
 /system/priv-app/MotouRemote.apk
-SHA-256 8f26d87886a6063b31e0a972d9d024725b549f38c371dbb391fcd4c085308063
+SHA-256 408e5830c01a0d63cbf288ac809b29ae076d45a00117c10b0e90b98a0ec206cd
 ```
 
 `tools/install_motou_remote_system.sh` 只写入哈希匹配的 APK，不自动重启；
@@ -161,7 +161,9 @@ SSID       connect_name + "-pz"（46 设备当前为 motou(261)-pz）
 控制器每 15 秒检查一次 P2P 组，组意外消失后自动重建；MotouRemote 服务因低内存重启时不主动
 拆组。若 HomeShell/Miracast 已建立其它 P2P 组，控制器报告 `external-group` 并暂停重建，不删除、
 不覆盖正在使用的投屏组，并同步删除门户 NAT 规则；配网组恢复后再自动装回。上联 `wlan0` 与
-P2P `192.168.49.1` 可以同时存在，桌面右下角仍优先显示上联 Wi-Fi 的 IP。
+P2P `192.168.49.1` 可以同时存在。桌面右下角按连接状态实时选择地址：`wlan0` 已连接时显示
+上联 Wi-Fi 的 IP；没有上联 Wi-Fi 时显示 `192.168.49.1:9999`，不会保留已经断开的 wlan0
+旧地址；重新联网后再自动切回新的 wlan0 地址。
 
 状态及人工控制：
 

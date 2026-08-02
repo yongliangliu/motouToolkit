@@ -10,6 +10,7 @@ import android.content.pm.ResolveInfo;
 import android.content.pm.PackageManager;
 import android.net.ConnectivityManager;
 import android.net.wifi.WifiManager;
+import android.net.wifi.p2p.WifiP2pManager;
 import android.text.TextUtils;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
@@ -513,6 +514,7 @@ public class LauncherActivity extends Activity {
             };
             IntentFilter nf = new IntentFilter(ConnectivityManager.CONNECTIVITY_ACTION);
             nf.addAction(WifiManager.NETWORK_STATE_CHANGED_ACTION);
+            nf.addAction(WifiP2pManager.WIFI_P2P_CONNECTION_CHANGED_ACTION);
             registerReceiver(networkReceiver, nf);
         }
         ui.removeCallbacks(wpRotate);
