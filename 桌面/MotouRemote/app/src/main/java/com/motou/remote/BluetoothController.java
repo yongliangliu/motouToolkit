@@ -152,7 +152,7 @@ final class BluetoothController {
                     return stateJson(ok ? connectMessage(device, false, true) : "无法提交连接命令");
                 }
                 pendingConnectMac = mac;
-                boolean ok = SystemPackageController.pairBluetooth(context, mac);
+                boolean ok = pairDevice(device);
                 if (!ok) pendingConnectMac = null;
                 return stateJson(ok ? "正在配对" + deviceTypeLabel(device)
                         + "；成功后会通过 " + publicProfile(profile) + " 自动连接"
@@ -181,7 +181,7 @@ final class BluetoothController {
             }
             if ("unpair".equals(action)) {
                 pendingConnectMac = null;
-                boolean ok = SystemPackageController.unpairBluetooth(context, mac);
+                boolean ok = unpairDevice(device);
                 return stateJson(ok ? "正在取消配对" : "无法提交取消配对命令");
             }
             return error("未知蓝牙操作");
@@ -337,6 +337,41 @@ final class BluetoothController {
         return disconnect
                 ? SystemPackageController.disconnectBluetoothAudio(context, mac)
                 : SystemPackageController.connectBluetoothAudio(context, mac);
+    }
+
+    /**
+     * MotouRemote 已作为 privileged system app 安装并持有 BLUETOOTH_PRIVILEGED，配对和
+     * 解绑优先直接调用蓝牙服务。ming.focus.service 仅保留为旧固件兜底，不能再让网页把
+     * “广播已发送”误报成真正开始配对。
+     */
+    private boolean pairDevice(BluetoothDevice device) {
+        if (device.getBondState() == BluetoothDevice.BOND_BONDED
+                || device.getBondState() == BluetoothDevice.BOND_BONDING) return true;
+        if (adapter.isDiscovering()) adapter.cancelDiscovery();
+        try {
+            boolean accepted = device.createBond();
+            Log.i(RemoteService.TAG, "Direct Bluetooth pair accepted=" + accepted
+                    + " device=" + device.getAddress());
+            if (accepted) return true;
+        } catch (Throwable t) {
+            Log.w(RemoteService.TAG, "Direct Bluetooth pair failed", t);
+        }
+        return SystemPackageController.pairBluetooth(context, device.getAddress());
+    }
+
+    private boolean unpairDevice(BluetoothDevice device) {
+        if (device.getBondState() == BluetoothDevice.BOND_NONE) return true;
+        try {
+            Method method = device.getClass().getMethod("removeBond");
+            Object result = method.invoke(device);
+            boolean accepted = !(result instanceof Boolean) || (Boolean) result;
+            Log.i(RemoteService.TAG, "Direct Bluetooth unpair accepted=" + accepted
+                    + " device=" + device.getAddress());
+            if (accepted) return true;
+        } catch (Throwable t) {
+            Log.w(RemoteService.TAG, "Direct Bluetooth unpair failed", t);
+        }
+        return SystemPackageController.unpairBluetooth(context, device.getAddress());
     }
 
     /** 根据设备类别选择 A2DP 或 HID，绝不把输入设备误送到音频 Profile。 */

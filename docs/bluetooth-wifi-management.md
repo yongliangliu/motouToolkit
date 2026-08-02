@@ -22,6 +22,23 @@ MotouRemote 的 `/settings` 页面可扫描、配对、连接、断开和取消�
 面板会记住用户最后一次显式“开启/关闭”选择；固件重启将蓝牙重置为关闭时，MotouRemote
 会按已记录的期望状态恢复，开启后由蓝牙栈按各自 Profile 自动重连已配对设备。
 
+MotouRemote 作为特权系统应用持有 `BLUETOOTH_PRIVILEGED`，配对、PIN/Just Works 确认和
+解绑都直接调用系统蓝牙服务，不再依赖 `ming.focus.service` 广播。旧命令入口只在直接调用
+被固件拒绝时兜底，网页不会再把“广播已发送”当作已经开始配对。
+
+这版固件的 A2DP 是单活连接。连接或新配对第二副耳机时，蓝牙栈会断开当前 A2DP 耳机并
+自动切换到目标耳机；HID 鼠标连接不受影响。
+
+### X1 双耳机切换实测
+
+2026-08-02 在 iFLYBUDS 已连接时测试 `X1(C9:0E) / 18:BC:5A:**:**:5E`：
+
+- X1 被识别为 `type=audio / transport=classic / profile=A2DP`；
+- 特权直接配对进入 `BOND_BONDING` 并完成 `bonded=true`；
+- iFLYBUDS 从 `a2dpState=2` 自动断开；
+- X1 从 `a2dpState=1` 进入 `a2dpState=2 / connected=true`；
+- 再从 iFLYBUDS 切回 X1 同样成功，HFP 始终未启用。
+
 ## 46 设备 HID 实测
 
 `BT5.2 Mouse` 即使固件报告 `BluetoothClass=0` 也会被名称兜底识别为
