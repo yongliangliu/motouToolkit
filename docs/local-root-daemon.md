@@ -114,7 +114,7 @@ Manifest 已设置 `android:persistent="true"`。当前 APK 同时写入：
 
 ```text
 /system/priv-app/MotouRemote.apk
-SHA-256 7be672cad0505218ed4061463a3c29ca7cda9d3c45fda2183283dad26f9e808b
+SHA-256 ec67b972209925760450f9d76282997ff41a4465e2c8a0ab1cce6fa8d297ebee
 ```
 
 `tools/install_motou_remote_system.sh` 只写入哈希匹配的 APK，不自动重启；

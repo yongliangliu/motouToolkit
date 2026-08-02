@@ -8,6 +8,8 @@ import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.pm.ResolveInfo;
 import android.content.pm.PackageManager;
+import android.net.ConnectivityManager;
+import android.net.wifi.WifiManager;
 import android.text.TextUtils;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
@@ -60,17 +62,18 @@ public class LauncherActivity extends Activity {
 
     private final Handler ui = new Handler(Looper.getMainLooper());
     private ClockView timeView;
-    private TextView dateView, weatherView, forecastView;
+    private TextView dateView, weatherView, forecastView, remoteAddressView;
     private LinearLayout appRow;
     private ImageView wallpaperView;
     private FrameLayout root;
-    private HorizontalScrollView tray; // 应用托盘容器：无遥控输入超时后自动隐藏（时间/天气不受影响）
+    private FrameLayout tray; // 应用托盘与右下角地址：无遥控输入超时后一起隐藏
     private volatile boolean launcherVisible;
     private Bitmap wallpaperBitmap;
 
     private BroadcastReceiver timeTick;
     private BroadcastReceiver wpReceiver;
     private BroadcastReceiver appsReceiver;
+    private BroadcastReceiver networkReceiver;
     private final Random rnd = new Random();
     private static final long WP_CUSTOM_INTERVAL_MS = 5 * 1000L; // 多图轮播模式：5 秒切一张
     private static final long WP_SELECTED_HOLD_MS = 15 * 1000L;   // 手动选图后固定展示 15 秒
@@ -269,9 +272,12 @@ public class LauncherActivity extends Activity {
         fcLp.topMargin = dp(10);
         topBox.addView(forecastView, fcLp);
 
-        // 底部：应用磁贴横向滚动
+        // 底部托盘层：应用磁贴 + 右下角当前 IP:端口
+        tray = new FrameLayout(this);
+        root.addView(tray, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
         HorizontalScrollView scroller = new HorizontalScrollView(this);
-        tray = scroller; // 记住托盘容器，供空闲自动隐藏/遥控输入重现
         scroller.setHorizontalScrollBarEnabled(false);
         scroller.setClipToPadding(false);
         scroller.setClipChildren(false);
@@ -280,13 +286,27 @@ public class LauncherActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         scLp.gravity = Gravity.BOTTOM;
         scLp.bottomMargin = dp(30);
-        root.addView(scroller, scLp);
+        tray.addView(scroller, scLp);
 
         appRow = new LinearLayout(this);
         appRow.setOrientation(LinearLayout.HORIZONTAL);
         appRow.setClipChildren(false);
         scroller.addView(appRow, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        remoteAddressView = new TextView(this);
+        remoteAddressView.setTextColor(0xCCFFFFFF);
+        remoteAddressView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        remoteAddressView.setShadowLayer(dp(3), 0, dp(1), 0xCC000000);
+        remoteAddressView.setIncludeFontPadding(false);
+        remoteAddressView.setFocusable(false);
+        FrameLayout.LayoutParams addressLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        addressLp.gravity = Gravity.BOTTOM | Gravity.END;
+        addressLp.rightMargin = dp(44);
+        addressLp.bottomMargin = dp(18);
+        tray.addView(remoteAddressView, addressLp);
+        updateRemoteAddress();
 
         setContentView(root);
 
@@ -486,6 +506,14 @@ public class LauncherActivity extends Activity {
             pf.addDataScheme("package");
             registerReceiver(appsReceiver, pf);
         }
+        if (networkReceiver == null) {
+            networkReceiver = new BroadcastReceiver() {
+                public void onReceive(Context c, Intent i) { updateRemoteAddress(); }
+            };
+            IntentFilter nf = new IntentFilter(ConnectivityManager.CONNECTIVITY_ACTION);
+            nf.addAction(WifiManager.NETWORK_STATE_CHANGED_ACTION);
+            registerReceiver(networkReceiver, nf);
+        }
         ui.removeCallbacks(wpRotate);
         ui.postDelayed(wpRotate, wpInterval());
         // 回到前台视为一次交互：确保托盘可见并启动 2 分钟空闲隐藏计时
@@ -514,6 +542,10 @@ public class LauncherActivity extends Activity {
         if (appsReceiver != null) {
             try { unregisterReceiver(appsReceiver); } catch (Throwable ignore) {}
             appsReceiver = null;
+        }
+        if (networkReceiver != null) {
+            try { unregisterReceiver(networkReceiver); } catch (Throwable ignore) {}
+            networkReceiver = null;
         }
         ui.removeCallbacks(wpRotate);
         ui.removeCallbacks(trayHide);
@@ -576,6 +608,7 @@ public class LauncherActivity extends Activity {
     /** 显示/隐藏应用托盘；切换后按当前模式和新状态重排轮播节奏。 */
     private void setTrayVisible(boolean show) {
         if (tray == null) return;
+        if (show) updateRemoteAddress();
         boolean visible = tray.getVisibility() == View.VISIBLE;
         if (show == visible) return;
         if (show) {
@@ -589,6 +622,12 @@ public class LauncherActivity extends Activity {
         // 托盘可见性变化会改变轮播节奏，立即按新间隔重排下一次切换
         ui.removeCallbacks(wpRotate);
         ui.postDelayed(wpRotate, wpInterval());
+    }
+
+    /** 托盘右下角只显示当前可访问的 IP 和端口。 */
+    private void updateRemoteAddress() {
+        if (remoteAddressView != null)
+            remoteAddressView.setText(Net.localIp(this) + ":" + RemoteService.PORT);
     }
 
     // ------------------------------------------------------------ wallpaper
