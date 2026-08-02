@@ -223,6 +223,8 @@ Cloudflare Tunnel + 自有固定主机名，并把这个固定主机名一次性
 - `tools/ras_root_relay.py`：一次只接收启动参数中明确给出的命令，没有 HTTP 任意命令入口。
 - `tools/verify_adb_recovery_channel.sh`：完整纯查询验证。
 - `tools/check_adb_recovery.sh`：把简化查询结果写到设备临时目录，当前版本不再执行 `put`。
+- `docs/ailabs-x1-network-adb.md`：天猫精灵 AILABS_X1 的旧 TLS ras 链、Linux adbd 安装、
+  DNS 清理与回滚；该设备不是 Android，不能使用 `settings` 恢复 ADB。
 - `docs/ming-focus-service.md`：system UID 命令入口、权限与边界。
 
 注意：46 设备在 2026-08-02 02:42 前曾留有旧版 `check_adb_recovery.sh`，其中包含一次

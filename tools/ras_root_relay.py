@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""MagicCast_M18C 官方 ras-nopoll 通道的本地、一次性诊断 relay。
+"""YunOS 官方 ras-nopoll 通道的本地、一次性诊断 relay。
 
 用途仅限已授权设备恢复：
 
@@ -346,8 +346,13 @@ class ThreadedTcpServer(socketserver.ThreadingMixIn, socketserver.TCPServer):
 
 class TlsWebSocketServer(ThreadedTcpServer):
     def __init__(self, address: tuple[str, int], state: RelayState,
-                 certificate: str, key: str):
+                 certificate: str, key: str, legacy_tls: bool = False):
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        if legacy_tls:
+            # Early YunOS ras-nopoll builds only negotiate TLS 1.0 and old
+            # cipher suites. This must remain an explicit compatibility mode.
+            context.minimum_version = ssl.TLSVersion.TLSv1
+            context.set_ciphers("DEFAULT:@SECLEVEL=0")
         context.load_cert_chain(certificate, key)
         self.tls_context = context
         self.state = state
@@ -357,7 +362,11 @@ class TlsWebSocketServer(ThreadedTcpServer):
         stream, address = super().get_request()
         try:
             return self.tls_context.wrap_socket(stream, server_side=True), address
-        except BaseException:
+        except BaseException as exc:
+            log(
+                f"TLS {address[0]}:{address[1]} 握手失败: "
+                f"{type(exc).__name__}: {exc}"
+            )
             stream.close()
             raise
 
@@ -388,6 +397,11 @@ def parser() -> argparse.ArgumentParser:
     result.add_argument("--wss-port", type=int, default=443)
     result.add_argument("--cert", help="本地 WSS 证书；--plain-ws 时不需要")
     result.add_argument("--key", help="本地 WSS 私钥；--plain-ws 时不需要")
+    result.add_argument(
+        "--legacy-tls",
+        action="store_true",
+        help="允许 TLS 1.0/旧密码套件；仅用于确认需要它的早期 YunOS 固件",
+    )
     result.add_argument(
         "--plain-ws",
         action="store_true",
@@ -421,8 +435,14 @@ def main() -> int:
     if not args.plain_ws and (not args.cert or not args.key):
         print("本地 WSS 模式必须同时提供 --cert 和 --key", file=sys.stderr)
         return 2
-    if args.expected_uuid and not re.fullmatch(r"[0-9A-Fa-f]{32}", args.expected_uuid):
-        print("--expected-uuid 必须是 32 位十六进制字符串", file=sys.stderr)
+    if args.expected_uuid and not re.fullmatch(
+        r"[Gg]?[0-9A-Fa-f]{32}", args.expected_uuid
+    ):
+        print(
+            "--expected-uuid 必须是 32 位十六进制字符串，"
+            "或天猫精灵使用的 G + 32 位十六进制字符串",
+            file=sys.stderr,
+        )
         return 2
     if args.expected_wlan_mac and not re.fullmatch(
         r"(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}", args.expected_wlan_mac
@@ -440,7 +460,11 @@ def main() -> int:
         websocket_label = "WS"
     else:
         wss = TlsWebSocketServer(
-            ("0.0.0.0", args.wss_port), state, args.cert, args.key
+            ("0.0.0.0", args.wss_port),
+            state,
+            args.cert,
+            args.key,
+            legacy_tls=args.legacy_tls,
         )
         websocket_label = "WSS"
     log(
