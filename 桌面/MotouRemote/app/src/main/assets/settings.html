@@ -141,13 +141,16 @@
     $('btSummary').textContent = btState.enabled ? (btState.scanning?'蓝牙已开启 · 正在扫描':'蓝牙已开启') : '蓝牙已关闭';
     $('btToggle').textContent = btState.enabled ? '关闭' : '开启';
     const list=$('btList'), devices=btState.devices||[];
-    if (!devices.length) { list.innerHTML='<div class="empty">'+(btState.scanning?'正在寻找附近设备…':'没有发现设备，打开耳机配对模式后点击扫描')+'</div>'; return; }
+    if (!devices.length) { list.innerHTML='<div class="empty">'+(btState.scanning?'正在寻找附近设备…':'没有发现设备，请将蓝牙设备置于配对模式后点击扫描')+'</div>'; return; }
     list.innerHTML=devices.map(d => {
-      const status=d.connected?'<span class="badge on">已连接</span>':d.bonding?'<span class="badge">配对中</span>':d.bonded?'<span class="badge">已配对</span>':'';
-      const action=d.bonded?(d.connected?`<button onclick="btDevice('disconnect','${d.mac}')">断开</button>`:`<button class="primary" onclick="btDevice('connect','${d.mac}')">连接</button>`):`<button class="primary" onclick="btDevice('pair','${d.mac}')">配对</button>`;
-      const test=d.connected&&d.audio?`<button class="good" onclick="btDevice('test','${d.mac}')">测试声音</button>`:'';
+      const types={audio:['🎧','音频设备'],mouse:['🖱','鼠标'],keyboard:['⌨','键盘'],gamepad:['🎮','手柄'],remote:['🎛','遥控器'],input:['⌨','输入设备'],unknown:['?','未知设备']};
+      const type=types[d.type]||types.unknown, supported=!!d.profile;
+      const status=d.connected?'<span class="badge on">已连接</span>':d.connecting?'<span class="badge">连接中</span>':d.bonding?'<span class="badge">配对中</span>':d.bonded?'<span class="badge">已配对</span>':'';
+      const action=!supported?'<button disabled title="无法识别可用的蓝牙 Profile">暂不支持</button>':d.bonded?(d.connected?`<button onclick="btDevice('disconnect','${d.mac}')">断开</button>`:`<button class="primary" onclick="btDevice('connect','${d.mac}')">连接</button>`):`<button class="primary" onclick="btDevice('pair','${d.mac}')">配对</button>`;
+      const test=d.connected&&d.profile==='A2DP'?`<button class="good" onclick="btDevice('test','${d.mac}')">测试声音</button>`:'';
       const forget=d.bonded?`<button class="danger" onclick="btDevice('unpair','${d.mac}')">解绑</button>`:'';
-      return `<div class="device"><div class="icon">${d.audio?'🎧':'◉'}</div><div class="info"><div class="name">${h(d.name)}${status}</div><div class="meta">${h(d.mac)}${d.rssi==null?'':' · '+d.rssi+' dBm'}</div></div><div class="deviceActions">${test}${action}${forget}</div></div>`;
+      const transport={classic:'经典蓝牙',ble:'BLE',dual:'双模'}[d.transport]||'';
+      return `<div class="device"><div class="icon">${type[0]}</div><div class="info"><div class="name">${h(d.name)}${status}</div><div class="meta">${h(d.mac)} · ${type[1]}${transport?' · '+transport:''}${d.profile?' · '+h(d.profile):' · 未识别 Profile'}${d.rssi==null?'':' · '+d.rssi+' dBm'}</div></div><div class="deviceActions">${test}${action}${forget}</div></div>`;
     }).join('');
   }
   async function btAction(action) { try { btState=await postForm('/bluetooth',{action}); renderBluetooth(); if(action==='scan'){clearInterval(btPoll);btPoll=setInterval(loadBluetooth,2500);setTimeout(()=>{clearInterval(btPoll);btPoll=null;},18000);} } catch(e){toast(e.message,true);} }

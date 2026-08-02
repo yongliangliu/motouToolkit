@@ -1,12 +1,40 @@
-# MotouRemote 蓝牙耳机与 Wi-Fi 高级设置
+# MotouRemote 蓝牙设备与 Wi-Fi 高级设置
 
-## 蓝牙耳机
+## 蓝牙设备类型与 Profile
 
-MotouRemote 的 `/settings` 页面可扫描、配对、连接、断开和取消配对。连接使用这版
-MediaTek 固件的 `bluetooth_profile_manager` Binder，A2DP profile 名为 `Bluetooth_A2DP`；
-HFP 保持禁用，避免未初始化的 `HeadsetService` 导致蓝牙进程崩溃。
+MotouRemote 的 `/settings` 页面可扫描、配对、连接、断开和取消配对。不能把所有设备
+都当成耳机：程序先根据 `BluetoothClass` 分类，并对固件报告 `class=0` 的设备使用名称
+关键词兜底，然后选择实际 Profile：
+
+| 类型 | JSON `type` | Profile | 实现 |
+|---|---|---|---|
+| 耳机、耳塞、音箱等音频设备 | `audio` | A2DP | 标准 `BluetoothA2dp`，厂商 Binder 兜底 |
+| 鼠标 | `mouse` | HID | 隐藏的 `BluetoothInputDevice`（profile id 4），厂商 Binder 兜底 |
+| 键盘 | `keyboard` | HID | 同上 |
+| 手柄、游戏控制器 | `gamepad` | HID | 同上 |
+| 蓝牙遥控器、其它 Peripheral 输入设备 | `remote` / `input` | HID | 同上 |
+| 无法识别 | `unknown` | 空 | 拒绝自动连接，不再误报 A2DP |
+
+设备状态返回 `type`、`transport`（`classic/ble/dual`）、`profile`、`profileState`、
+`a2dpState` 和 `hidState`。网页使用对应图标并显示真实 Profile；声音测试按钮只对已连接
+的 A2DP 设备出现。HFP 始终保持禁用，避免未初始化的 `HeadsetService` 导致蓝牙进程崩溃。
+
 面板会记住用户最后一次显式“开启/关闭”选择；固件重启将蓝牙重置为关闭时，MotouRemote
-会按已记录的期望状态恢复，开启后由蓝牙栈自动重连已配对耳机。
+会按已记录的期望状态恢复，开启后由蓝牙栈按各自 Profile 自动重连已配对设备。
+
+## 46 设备 HID 实测
+
+`BT5.2 Mouse` 即使固件报告 `BluetoothClass=0` 也会被名称兜底识别为
+`type=mouse/profile=HID`。实测加载 `android.bluetooth.BluetoothInputDevice` 成功，调用
+`setPriority(100)` 和 `connect()` 后 `HidService` 接受命令并从 `state 0` 进入
+`state 1`；整个过程没有调用 A2DP 或 HFP。
+
+这只测试鼠标会在重新进入广播后改变地址。已配对旧地址与当前广播地址不一致时，旧地址
+无法完成连接；必须让鼠标进入配对模式后对当前地址重新配对。2026-08-02 对新地址的测试在
+鼠标未确认配对时以 `AUTH_FAILED/status 9` 结束，MotouRemote 保持 `bonded=false`，不会把
+“命令已提交”伪报成“已连接”。
+
+## 46 设备 A2DP 实测
 
 46 设备实测：
 

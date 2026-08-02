@@ -56,6 +56,15 @@ final class SystemPackageController {
         return runMotouSystemTool(context, "bt-disconnect", mac);
     }
 
+    /** 连接厂商 MediaTek BluetoothProfileManager 的 HID 输入 Profile。 */
+    static boolean connectBluetoothHid(Context context, String mac) {
+        return runMotouSystemTool(context, "bt-hid-connect", mac);
+    }
+
+    static boolean disconnectBluetoothHid(Context context, String mac) {
+        return runMotouSystemTool(context, "bt-hid-disconnect", mac);
+    }
+
     static boolean unpairBluetooth(Context context, String mac) {
         return runMotouSystemTool(context, "bt-unpair", mac);
     }
@@ -114,7 +123,8 @@ final class SystemPackageController {
                 || "bt-a2dp-disable".equals(action);
         if (!(noDeviceArgument || "bt-pair".equals(action) || "bt-connect".equals(action)
                 || "bt-disconnect".equals(action) || "bt-unpair".equals(action)
-                || "bt-confirm".equals(action))) return false;
+                || "bt-confirm".equals(action) || "bt-hid-connect".equals(action)
+                || "bt-hid-disconnect".equals(action))) return false;
         if (noDeviceArgument && args.length != 0) return false;
         if (!noDeviceArgument && (args.length == 0 || !validMac(args[0]))) return false;
         for (String arg : args) {

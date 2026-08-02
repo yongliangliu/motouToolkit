@@ -649,49 +649,115 @@ class RemoteHttpServer {
         return "{\"ok\":true,\"pkg\":\"" + jsonEsc(pkg) + "\",\"hidden\":" + h + "}";
     }
 
-    /**
-     * 自描述接口目录：以 JSON 列出所有可用端点（method/path/params/desc），便于 AI 直接消费。
-     */
+    /** 自描述接口目录。保留旧的 method/path/params/desc，并补充机器可读的完整元数据。 */
     private String buildHealth() {
-        StringBuilder sb = new StringBuilder();
-        sb.append("{\"ok\":true,\"service\":\"motou-remote\",\"port\":").append(port)
-          .append(",\"package\":\"").append(jsonEsc(ctx.getPackageName())).append("\"");
-        sb.append(",\"endpoints\":[");
+        // method, path, aliases(|), params, request, response, executor, mutates, desc, operations
         String[][] eps = {
-            {"GET", "/", "", "遥控主页（HTML）"},
-            {"GET", "/tools", "", "管理员模式页（HTML）"},
-            {"GET", "/settings", "", "蓝牙与 Wi-Fi 设置页（HTML）"},
-            {"GET/POST", "/bluetooth", "action,mac", "蓝牙状态、扫描、配对及 A2DP 音频连接"},
-            {"GET/POST", "/wifi", "action,ssid,password,mode,ip,mask,gateway,dns1,dns2,proxy*", "Wi-Fi 连接、DHCP/静态 IPv4、DNS 和 HTTP 代理"},
-            {"GET", "/health", "", "本接口目录（自描述 JSON）"},
-            {"GET", "/key", "name", "发送按键：UP/DOWN/LEFT/RIGHT/OK/BACK/HOME/MENU/VOLUP/VOLDOWN/POWER"},
-            {"GET", "/code", "n", "发送原始 keycode（0-255）"},
-            {"GET", "/app", "name", "按别名启动预置应用"},
-            {"GET", "/mode", "", "切换娱乐/钉钉模式"},
-            {"GET", "/reboot", "", "重启设备"},
-            {"POST", "/exec", "cmd(body)", "通过本机 UID 校验 root daemon 执行命令"},
-            {"GET", "/ls", "path", "列目录"},
-            {"GET", "/download", "path", "下载文件"},
-            {"POST", "/put", "path,body", "上传文件到指定路径"},
-            {"GET", "/rm", "path", "删除文件/目录"},
-            {"POST", "/upload", "name,body(apk)", "上传并拉起系统安装器安装 APK"},
-            {"GET", "/apps", "", "列可启动应用，返回{pkg,label,hidden,self}"},
-            {"GET", "/launchapp", "pkg", "启动指定包名应用"},
-            {"GET", "/home", "", "拉起魔投桌面 LauncherActivity（绕过被 homeshell 抢占的默认 HOME）"},
-            {"GET", "/homeguard", "on", "接管桌面开关（on=1/0）：homeshell 前台时自动切回魔投桌面"},
-            {"GET", "/apptray", "pkg,hide", "设置应用是否隐藏于桌面托盘"},
-            {"GET", "/uninstall", "pkg", "拉起系统卸载确认框（本应用自身拒绝）"},
-            {"GET/POST", "/wallpaper", "mode|action|select|url|del|img|body", "桌面壁纸：bing模式/多图随机轮播/选图/上传、删除、预览"}
+            {"GET", "/", "/index.html", "", "无", "text/html; charset=utf-8", "app", "false",
+                    "遥控主页", "读取页面"},
+            {"GET", "/tools", "/tools.html", "", "无", "text/html; charset=utf-8", "app", "false",
+                    "管理员工具页", "读取页面"},
+            {"GET", "/settings", "/settings.html", "", "无", "text/html; charset=utf-8", "app", "false",
+                    "蓝牙与 Wi-Fi 设置页", "读取页面"},
+            {"GET/POST", "/bluetooth", "", "action,mac",
+                    "GET 无参数读取状态；POST application/x-www-form-urlencoded，action 必填，设备操作需 mac",
+                    "application/json", "system Bluetooth API + MediaTek profile manager", "true",
+                    "蓝牙扫描、配对和按设备类型连接；耳机/音箱走 A2DP，鼠标/键盘/手柄/遥控器走 HID，未知类型拒绝误连",
+                    "GET state；POST action=enable|disable|scan|pair|connect|disconnect|unpair|test"},
+            {"GET/POST", "/wifi", "",
+                    "action,ssid,password,security,networkId,mode,ip,mask,gateway,dns1,dns2,proxyMode,proxyHost,proxyPort,proxyBypass,rollbackSeconds,token",
+                    "GET 无参数读取状态；POST application/x-www-form-urlencoded",
+                    "application/json", "system Wi-Fi API", "true",
+                    "Wi-Fi 连接、DHCP/静态 IPv4、掩码、网关、DNS、HTTP 代理及断网自动回滚",
+                    "GET state；POST action=enable|disable|scan|connect|forget|dhcp|apply|confirm|rollback"},
+            {"GET", "/key", "", "name", "query name，必填", "application/json", "device control SOAP", "true",
+                    "发送预置遥控按键", "name=UP|DOWN|LEFT|RIGHT|OK|BACK|HOME|MENU|VOLUP|VOLDOWN|POWER"},
+            {"GET", "/code", "", "n", "query n，必填，范围 0-255", "application/json", "device control SOAP", "true",
+                    "发送原始 Android keycode", "发送 n"},
+            {"GET", "/app", "", "name", "query name，必填", "application/json", "device control/app", "true",
+                    "按预置别名启动应用", "name=smarttube|bilibili|dangbei"},
+            {"GET", "/adb", "", "", "无", "application/json", "app", "false",
+                    "兼容旧客户端的在机服务探针；不负责开启 ADB", "固定返回 on-device, adb not needed"},
+            {"GET", "/mode", "", "", "无", "application/json", "device control SOAP/app", "true",
+                    "在娱乐与钉钉模式间切换", "切换模式"},
+            {"POST", "/upload", "", "name,body(apk)", "query name 可选；请求体为 APK 二进制",
+                    "application/json", "app + system package installer", "true",
+                    "保存 APK 并拉起系统安装器", "上传并请求安装"},
+            {"GET/POST", "/exec", "", "cmd", "GET query cmd，或 POST text/plain UTF-8 命令体（最大读取 1MB）",
+                    "application/json", "motou-rootd (uid=0)", "true",
+                    "执行 root shell 命令；HTTP 层无鉴权，rootd 仅校验调用它的 MotouRemote UID",
+                    "返回 ok,root,transport,code,timedOut,truncated,cmd,out"},
+            {"GET", "/ls", "", "path", "query path 可选，默认 /sdcard", "application/json", "app filesystem", "false",
+                    "列出目录，目录优先并按名称排序", "返回 path,parent,entries{name,dir,size}"},
+            {"GET", "/download", "", "path", "query path，必填", "application/octet-stream", "app filesystem", "false",
+                    "下载文件", "流式返回附件"},
+            {"GET", "/apps", "", "", "无", "application/json", "package manager", "false",
+                    "列出 Launcher/Leanback 可启动应用", "返回 apps{pkg,label,hidden,self}"},
+            {"GET", "/uninstall", "", "pkg", "query pkg，必填", "application/json", "system package installer UI", "true",
+                    "拉起系统卸载确认框；拒绝卸载 MotouRemote 自身", "请求卸载 pkg"},
+            {"POST", "/put", "", "path,body", "query path，必填；请求体为文件内容",
+                    "application/json", "app filesystem", "true", "上传文件并自动创建父目录", "返回 path,bytes"},
+            {"GET", "/rm", "", "path", "query path，必填", "application/json", "app filesystem", "true",
+                    "递归删除文件或目录；拒绝 /、/sdcard、/storage/emulated/0、/system、/data 等受保护根路径",
+                    "递归删除 path"},
+            {"GET", "/reboot", "", "", "无", "application/json", "device control SOAP", "true",
+                    "通过 privateReboot 重启设备", "请求重启"},
+            {"GET/POST", "/wallpaper", "", "mode,action,select,url,del,img,body",
+                    "GET 读取状态或用 img 取预览；POST 可带 query 参数或图片二进制体",
+                    "application/json 或 image/*", "app filesystem/wallpaper", "true",
+                    "管理 Bing/自定义多图壁纸、轮播、上传、URL 导入、选择、删除和预览",
+                    "GET state|img；POST mode=bing|custom，action=next，select，url，del，或图片 body"},
+            {"GET", "/launchapp", "", "pkg", "query pkg，必填", "application/json", "package manager/app", "true",
+                    "按包名启动普通或 Leanback 应用", "启动 pkg"},
+            {"GET", "/home", "", "", "无", "application/json", "app", "true",
+                    "显式拉起魔投桌面 LauncherActivity", "返回 home=motou"},
+            {"GET", "/homeguard", "", "on", "query on 可选；1/true 开，0/false 关；省略时只查询",
+                    "application/json", "app", "true", "查询或设置 homeshell 前台时自动切回魔投桌面的接管开关",
+                    "返回 enabled"},
+            {"GET", "/apptray", "", "pkg,hide", "query pkg 和 hide，必填", "application/json", "app", "true",
+                    "设置应用是否隐藏于魔投桌面托盘", "hide=1|true 隐藏，否则显示"},
+            {"GET", "/health", "", "", "无", "application/json", "app", "false",
+                    "服务健康状态与完整接口自描述目录", "返回本 JSON"}
         };
+
+        StringBuilder sb = new StringBuilder();
+        sb.append("{\"ok\":true,\"service\":\"motou-remote\",\"schemaVersion\":2,\"port\":")
+          .append(port).append(",\"binding\":\"0.0.0.0\",\"authentication\":\"none\"")
+          .append(",\"package\":\"").append(jsonEsc(ctx.getPackageName())).append("\"")
+          .append(",\"rootTransport\":\"motou-rootd\",\"endpointCount\":")
+          .append(eps.length)
+          .append(",\"warning\":\"能访问本端口的客户端可调用所有接口，包括 /exec root 命令\"")
+          .append(",\"endpoints\":[");
         for (int i = 0; i < eps.length; i++) {
             if (i > 0) sb.append(',');
             sb.append("{\"method\":\"").append(eps[i][0])
               .append("\",\"path\":\"").append(eps[i][1])
-              .append("\",\"params\":\"").append(jsonEsc(eps[i][2]))
-              .append("\",\"desc\":\"").append(jsonEsc(eps[i][3])).append("\"}");
+              .append("\",\"params\":\"").append(jsonEsc(eps[i][3]))
+              .append("\",\"desc\":\"").append(jsonEsc(eps[i][8])).append('"')
+              .append(",\"methods\":");
+            appendJsonStringArray(sb, eps[i][0], "/");
+            sb.append(",\"aliases\":");
+            appendJsonStringArray(sb, eps[i][2], "\\|");
+            sb.append(",\"request\":\"").append(jsonEsc(eps[i][4]))
+              .append("\",\"response\":\"").append(jsonEsc(eps[i][5]))
+              .append("\",\"executor\":\"").append(jsonEsc(eps[i][6]))
+              .append("\",\"mutates\":").append(eps[i][7])
+              .append(",\"operations\":\"").append(jsonEsc(eps[i][9])).append("\"}");
         }
         sb.append("]}");
         return sb.toString();
+    }
+
+    private static void appendJsonStringArray(StringBuilder sb, String values, String separator) {
+        sb.append('[');
+        if (values != null && !values.isEmpty()) {
+            String[] parts = values.split(separator);
+            for (int i = 0; i < parts.length; i++) {
+                if (i > 0) sb.append(',');
+                sb.append('"').append(jsonEsc(parts[i])).append('"');
+            }
+        }
+        sb.append(']');
     }
 
     /** 卸载：无 DELETE_PACKAGES 权限无法静默，唯起系统卸载确认框。本应用自身禁止卸载。 */

@@ -24,10 +24,11 @@ import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
-/** 遥控网页使用的蓝牙扫描、配对和 MediaTek 音频 Profile 管理。 */
+/** 遥控网页使用的蓝牙扫描、配对和 MediaTek A2DP/HID Profile 管理。 */
 final class BluetoothController {
     private static final String PREFS = "bluetooth_settings";
     private static final String K_DESIRED_ENABLED = "desiredEnabled";
@@ -35,6 +36,18 @@ final class BluetoothController {
     private static final long RESTORE_RETRY_MS = 4_000L;
     private static final String PROFILE_SERVICE = "bluetooth_profile_manager";
     private static final String PROFILE_DESCRIPTOR = "android.bluetooth.IBluetoothProfileManager";
+    private static final String PROFILE_A2DP = "Bluetooth_A2DP";
+    private static final String PROFILE_HID = "Bluetooth_HID";
+    private static final int INPUT_DEVICE_PROFILE = 4; // BluetoothProfile.INPUT_DEVICE (@hide)
+    private static final int PROFILE_PRIORITY_ON = 100;
+    private static final long HID_PROXY_FALLBACK_MS = 3_000L;
+    private static final String TYPE_AUDIO = "audio";
+    private static final String TYPE_MOUSE = "mouse";
+    private static final String TYPE_KEYBOARD = "keyboard";
+    private static final String TYPE_GAMEPAD = "gamepad";
+    private static final String TYPE_REMOTE = "remote";
+    private static final String TYPE_INPUT = "input";
+    private static final String TYPE_UNKNOWN = "unknown";
     private static final int PROFILE_CONNECTED = BluetoothProfile.STATE_CONNECTED;
 
     private final Context context;
@@ -42,7 +55,10 @@ final class BluetoothController {
     private final Map<String, DeviceRecord> discovered = new HashMap<>();
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private volatile BluetoothA2dp a2dp;
+    private volatile BluetoothProfile hid;
     private volatile String pendingConnectMac;
+    private volatile String pendingHidMac;
+    private volatile boolean pendingHidDisconnect;
     private volatile ToneGenerator testTone;
     private boolean receiverRegistered;
     private boolean desiredRestoreScheduled;
@@ -67,6 +83,7 @@ final class BluetoothController {
             SystemPackageController.configureBluetoothA2dpComponent(this.context);
             restoreDesiredAdapterState();
             adapter.getProfileProxy(this.context, profileListener, BluetoothProfile.A2DP);
+            adapter.getProfileProxy(this.context, profileListener, INPUT_DEVICE_PROFILE);
         }
     }
 
@@ -77,12 +94,20 @@ final class BluetoothController {
         }
         if (adapter != null && adapter.isDiscovering()) adapter.cancelDiscovery();
         BluetoothA2dp proxy = a2dp;
+        BluetoothProfile hidProxy = hid;
         a2dp = null;
+        hid = null;
         if (adapter != null && proxy != null) {
             try { adapter.closeProfileProxy(BluetoothProfile.A2DP, proxy); }
             catch (Throwable ignore) {}
         }
+        if (adapter != null && hidProxy != null) {
+            try { adapter.closeProfileProxy(INPUT_DEVICE_PROFILE, hidProxy); }
+            catch (Throwable ignore) {}
+        }
         mainHandler.removeCallbacks(desiredAdapterRestore);
+        mainHandler.removeCallbacks(hidProxyFallback);
+        pendingHidMac = null;
         desiredRestoreScheduled = false;
         releaseTestTone();
     }
@@ -119,30 +144,40 @@ final class BluetoothController {
             BluetoothDevice device = adapter.getRemoteDevice(mac);
             if ("pair".equals(action)) {
                 rememberDesiredAdapterState(true);
-                pendingConnectMac = mac;
+                String profile = profileForDevice(device);
+                if (profile.isEmpty()) return unsupportedDevice(device);
                 if (device.getBondState() == BluetoothDevice.BOND_BONDED) {
-                    boolean ok = connectAudio(mac, false);
-                    return stateJson(ok ? "设备已配对，正在连接耳机" : "无法提交连接命令");
+                    pendingConnectMac = null;
+                    boolean ok = connectDevice(device, false);
+                    return stateJson(ok ? connectMessage(device, false, true) : "无法提交连接命令");
                 }
+                pendingConnectMac = mac;
                 boolean ok = SystemPackageController.pairBluetooth(context, mac);
-                return stateJson(ok ? "正在配对；成功后会自动连接音频" : "无法提交配对命令");
+                if (!ok) pendingConnectMac = null;
+                return stateJson(ok ? "正在配对" + deviceTypeLabel(device)
+                        + "；成功后会通过 " + publicProfile(profile) + " 自动连接"
+                        : "无法提交配对命令");
             }
             if ("connect".equals(action)) {
                 rememberDesiredAdapterState(true);
                 if (device.getBondState() != BluetoothDevice.BOND_BONDED)
                     return error("请先配对该设备");
-                boolean ok = connectAudio(mac, false);
-                return stateJson(ok ? "正在通过系统 A2DP 连接" : "无法提交连接命令");
+                if (profileForDevice(device).isEmpty()) return unsupportedDevice(device);
+                boolean ok = connectDevice(device, false);
+                return stateJson(ok ? connectMessage(device, false, false) : "无法提交连接命令");
             }
             if ("test".equals(action)) {
-                if (profileState(device, "Bluetooth_A2DP") != BluetoothProfile.STATE_CONNECTED)
+                if (!PROFILE_A2DP.equals(profileForDevice(device)))
+                    return error("声音测试只适用于 A2DP 耳机或音箱");
+                if (profileState(device, PROFILE_A2DP) != BluetoothProfile.STATE_CONNECTED)
                     return error("请先连接该蓝牙耳机");
                 playTestTone();
                 return stateJson("正在耳机中播放两秒测试音；若未听到，请检查媒体音量");
             }
             if ("disconnect".equals(action)) {
-                boolean ok = connectAudio(mac, true);
-                return stateJson(ok ? "正在断开蓝牙音频" : "无法提交断开命令");
+                if (profileForDevice(device).isEmpty()) return unsupportedDevice(device);
+                boolean ok = connectDevice(device, true);
+                return stateJson(ok ? connectMessage(device, true, false) : "无法提交断开命令");
             }
             if ("unpair".equals(action)) {
                 pendingConnectMac = null;
@@ -219,6 +254,12 @@ final class BluetoothController {
                     desiredRestoreAttempts = 0;
                     mainHandler.removeCallbacks(desiredAdapterRestore);
                     desiredRestoreScheduled = false;
+                    if (a2dp == null)
+                        adapter.getProfileProxy(BluetoothController.this.context, profileListener,
+                                BluetoothProfile.A2DP);
+                    if (hid == null)
+                        adapter.getProfileProxy(BluetoothController.this.context, profileListener,
+                                INPUT_DEVICE_PROFILE);
                 } else if (state == BluetoothAdapter.STATE_OFF && isDesiredAdapterEnabled()) {
                     scheduleDesiredAdapterRestore(RESTORE_RETRY_MS);
                 }
@@ -233,7 +274,7 @@ final class BluetoothController {
                     && device.getBondState() == BluetoothDevice.BOND_BONDED
                     && device.getAddress().equalsIgnoreCase(pendingConnectMac)) {
                 pendingConnectMac = null;
-                connectAudio(device.getAddress(), false);
+                connectDevice(device, false);
             }
         }
     };
@@ -244,6 +285,19 @@ final class BluetoothController {
             if (profile == BluetoothProfile.A2DP && proxy instanceof BluetoothA2dp) {
                 a2dp = (BluetoothA2dp) proxy;
                 Log.i(RemoteService.TAG, "Bluetooth A2DP profile proxy connected");
+            } else if (profile == INPUT_DEVICE_PROFILE) {
+                hid = proxy;
+                Log.i(RemoteService.TAG, "Bluetooth HID input profile proxy connected: "
+                        + proxy.getClass().getName());
+                mainHandler.removeCallbacks(hidProxyFallback);
+                String mac = pendingHidMac;
+                boolean disconnect = pendingHidDisconnect;
+                pendingHidMac = null;
+                if (mac != null) {
+                    BluetoothDevice device = adapter.getRemoteDevice(mac);
+                    boolean ok = invokeHidProfile(proxy, device, disconnect);
+                    if (!ok) submitVendorHid(mac, disconnect);
+                }
             }
         }
 
@@ -251,6 +305,9 @@ final class BluetoothController {
             if (profile == BluetoothProfile.A2DP) {
                 a2dp = null;
                 Log.w(RemoteService.TAG, "Bluetooth A2DP profile proxy disconnected");
+            } else if (profile == INPUT_DEVICE_PROFILE) {
+                hid = null;
+                Log.w(RemoteService.TAG, "Bluetooth HID input profile proxy disconnected");
             }
         }
     };
@@ -262,20 +319,132 @@ final class BluetoothController {
         BluetoothA2dp proxy = a2dp;
         if (proxy != null) {
             try {
+                int state = proxy.getConnectionState(device);
+                if ((!disconnect && (state == BluetoothProfile.STATE_CONNECTED
+                        || state == BluetoothProfile.STATE_CONNECTING))
+                        || (disconnect && state == BluetoothProfile.STATE_DISCONNECTED)) return true;
                 Method method = proxy.getClass().getMethod(
                         disconnect ? "disconnect" : "connect", BluetoothDevice.class);
                 Object result = method.invoke(proxy, device);
-                return !(result instanceof Boolean) || (Boolean) result;
+                if (!(result instanceof Boolean) || (Boolean) result) return true;
+                Log.w(RemoteService.TAG, "Standard A2DP command was rejected; trying vendor path");
             } catch (Throwable t) {
                 Log.w(RemoteService.TAG, "Standard A2DP "
                         + (disconnect ? "disconnect" : "connect") + " failed", t);
-                return false;
             }
         }
         // Profile proxy 还未绑定时，用厂商入口兜底；正常启用后的连接走标准 A2DP。
         return disconnect
                 ? SystemPackageController.disconnectBluetoothAudio(context, mac)
                 : SystemPackageController.connectBluetoothAudio(context, mac);
+    }
+
+    /** 根据设备类别选择 A2DP 或 HID，绝不把输入设备误送到音频 Profile。 */
+    private boolean connectDevice(BluetoothDevice device, boolean disconnect) {
+        String profile = profileForDevice(device);
+        if (PROFILE_A2DP.equals(profile))
+            return connectAudio(device.getAddress(), disconnect);
+        if (PROFILE_HID.equals(profile)) {
+            if (adapter.isDiscovering()) adapter.cancelDiscovery();
+            return connectHid(device, disconnect);
+        }
+        Log.w(RemoteService.TAG, "Refusing Bluetooth connect for unsupported type: "
+                + safeName(device));
+        return false;
+    }
+
+    /**
+     * Android 4.4 的 BluetoothInputDevice 是隐藏 API，但 profile proxy 本身实现公开的
+     * BluetoothProfile。旧蓝牙管理器已经验证 profile id=4 可用，因此先走该标准代理，
+     * 只有代理不可用或拒绝命令时才回落到厂商 BluetoothProfileManager。
+     */
+    private boolean connectHid(BluetoothDevice device, boolean disconnect) {
+        BluetoothProfile proxy = hid;
+        if (proxy != null) {
+            try {
+                int state = proxy.getConnectionState(device);
+                if ((!disconnect && (state == BluetoothProfile.STATE_CONNECTED
+                        || state == BluetoothProfile.STATE_CONNECTING))
+                        || (disconnect && state == BluetoothProfile.STATE_DISCONNECTED)) return true;
+            } catch (Throwable t) {
+                Log.w(RemoteService.TAG, "Unable to check HID state before command", t);
+            }
+            boolean ok = invokeHidProfile(proxy, device, disconnect);
+            return ok || submitVendorHid(device.getAddress(), disconnect);
+        }
+
+        pendingHidMac = device.getAddress();
+        pendingHidDisconnect = disconnect;
+        mainHandler.removeCallbacks(hidProxyFallback);
+        boolean requested = false;
+        try {
+            requested = adapter.getProfileProxy(context, profileListener, INPUT_DEVICE_PROFILE);
+        } catch (Throwable t) {
+            Log.w(RemoteService.TAG, "Unable to request Bluetooth HID profile proxy", t);
+        }
+        if (requested) {
+            mainHandler.postDelayed(hidProxyFallback, HID_PROXY_FALLBACK_MS);
+            return true;
+        }
+        pendingHidMac = null;
+        return submitVendorHid(device.getAddress(), disconnect);
+    }
+
+    private boolean invokeHidProfile(BluetoothProfile proxy, BluetoothDevice device,
+                                     boolean disconnect) {
+        try {
+            if (!disconnect) {
+                try {
+                    Method priority = proxy.getClass().getMethod(
+                            "setPriority", BluetoothDevice.class, int.class);
+                    priority.invoke(proxy, device, PROFILE_PRIORITY_ON);
+                } catch (Throwable t) {
+                    Log.w(RemoteService.TAG, "Unable to set HID priority", t);
+                }
+            }
+            Method method = proxy.getClass().getMethod(
+                    disconnect ? "disconnect" : "connect", BluetoothDevice.class);
+            Object result = method.invoke(proxy, device);
+            boolean ok = !(result instanceof Boolean) || (Boolean) result;
+            Log.i(RemoteService.TAG, "Standard HID "
+                    + (disconnect ? "disconnect" : "connect") + " accepted=" + ok
+                    + " device=" + device.getAddress());
+            return ok;
+        } catch (Throwable t) {
+            Log.w(RemoteService.TAG, "Standard HID "
+                    + (disconnect ? "disconnect" : "connect") + " failed", t);
+            return false;
+        }
+    }
+
+    private boolean submitVendorHid(String mac, boolean disconnect) {
+        return disconnect
+                ? SystemPackageController.disconnectBluetoothHid(context, mac)
+                : SystemPackageController.connectBluetoothHid(context, mac);
+    }
+
+    private final Runnable hidProxyFallback = new Runnable() {
+        @Override public void run() {
+            String mac = pendingHidMac;
+            boolean disconnect = pendingHidDisconnect;
+            pendingHidMac = null;
+            if (mac == null) return;
+            Log.w(RemoteService.TAG, "Bluetooth HID proxy callback timed out; using vendor path");
+            submitVendorHid(mac, disconnect);
+        }
+    };
+
+    private String connectMessage(BluetoothDevice device, boolean disconnect, boolean alreadyPaired) {
+        String profile = publicProfile(profileForDevice(device));
+        String label = deviceTypeLabel(device);
+        if (disconnect) return "正在断开" + label + "（" + profile + "）";
+        return (alreadyPaired ? "设备已配对，" : "") + "正在通过系统 " + profile
+                + " 连接" + label;
+    }
+
+    private String unsupportedDevice(BluetoothDevice device) {
+        return error("无法识别“" + safeName(device)
+                + "”的设备类型；目前支持 A2DP 耳机/音箱和 HID 鼠标/键盘/手柄/遥控器");
     }
 
     /** 在主线程创建 ToneGenerator，并明确使用 STREAM_MUSIC，系统会将其路由到 A2DP。 */
@@ -348,15 +517,26 @@ final class BluetoothController {
             if (i > 0) json.append(',');
             DeviceRecord record = devices.get(i);
             BluetoothDevice device = record.device;
-            int a2dp = profileState(device, "Bluetooth_A2DP");
-            boolean connected = a2dp == PROFILE_CONNECTED;
+            String type = deviceType(device);
+            String profile = profileForType(type);
+            int a2dp = profileState(device, PROFILE_A2DP);
+            int hid = profileState(device, PROFILE_HID);
+            int selectedState = PROFILE_A2DP.equals(profile) ? a2dp
+                    : PROFILE_HID.equals(profile) ? hid : -1;
+            boolean connected = selectedState == PROFILE_CONNECTED;
             json.append("{\"name\":\"").append(esc(safeName(device)))
                     .append("\",\"mac\":\"").append(device.getAddress())
                     .append("\",\"bonded\":").append(device.getBondState() == BluetoothDevice.BOND_BONDED)
                     .append(",\"bonding\":").append(device.getBondState() == BluetoothDevice.BOND_BONDING)
                     .append(",\"connected\":").append(connected)
-                    .append(",\"audio\":").append(isAudio(device))
+                    .append(",\"connecting\":").append(selectedState == BluetoothProfile.STATE_CONNECTING)
+                    .append(",\"type\":\"").append(type)
+                    .append("\",\"transport\":\"").append(deviceTransport(device))
+                    .append("\",\"profile\":\"").append(publicProfile(profile))
+                    .append("\",\"profileState\":").append(selectedState)
+                    .append(",\"audio\":").append(TYPE_AUDIO.equals(type))
                     .append(",\"a2dpState\":").append(a2dp)
+                    .append(",\"hidState\":").append(hid)
                     // 保留旧字段兼容遥控端，但不查询未启用的 HFP profile。
                     .append(",\"headsetState\":-1")
                     .append(",\"rssi\":").append(record.rssi == Short.MIN_VALUE ? "null" : record.rssi)
@@ -367,12 +547,20 @@ final class BluetoothController {
 
     /** 厂商状态：0=active, 1=connected, 2=disconnected, 3=connecting, 4=disconnecting。 */
     private int profileState(BluetoothDevice device, String profile) {
-        if ("Bluetooth_A2DP".equals(profile)) {
+        if (PROFILE_A2DP.equals(profile)) {
             BluetoothA2dp proxy = a2dp;
             if (proxy != null) {
                 try { return proxy.getConnectionState(device); }
                 catch (Throwable t) {
                     Log.w(RemoteService.TAG, "Unable to read standard A2DP state", t);
+                }
+            }
+        } else if (PROFILE_HID.equals(profile)) {
+            BluetoothProfile proxy = hid;
+            if (proxy != null) {
+                try { return proxy.getConnectionState(device); }
+                catch (Throwable t) {
+                    Log.w(RemoteService.TAG, "Unable to read standard HID state", t);
                 }
             }
         }
@@ -404,11 +592,74 @@ final class BluetoothController {
         }
     }
 
-    private static boolean isAudio(BluetoothDevice device) {
+    private static String deviceType(BluetoothDevice device) {
+        String name = safeName(device).toLowerCase(Locale.ROOT);
+        // 名称优先可覆盖本固件把部分 BLE 鼠标报告为 class=0 的问题。
+        if (containsAny(name, "mouse", "鼠标")) return TYPE_MOUSE;
+        if (containsAny(name, "keyboard", " keybd", "kbd", "键盘")) return TYPE_KEYBOARD;
+        if (containsAny(name, "gamepad", "game pad", "controller", "joystick", "手柄"))
+            return TYPE_GAMEPAD;
+        if (containsAny(name, "remote", "遥控")) return TYPE_REMOTE;
+        if (containsAny(name, "headphone", "headset", "earbud", "earbuds", "buds",
+                "speaker", "耳机", "音箱", "音响")) return TYPE_AUDIO;
+
         try {
             BluetoothClass c = device.getBluetoothClass();
-            return c != null && c.getMajorDeviceClass() == BluetoothClass.Device.Major.AUDIO_VIDEO;
-        } catch (Throwable ignore) { return false; }
+            if (c == null) return TYPE_UNKNOWN;
+            if (c.getMajorDeviceClass() == BluetoothClass.Device.Major.AUDIO_VIDEO)
+                return TYPE_AUDIO;
+            if (c.getMajorDeviceClass() == BluetoothClass.Device.Major.PERIPHERAL) {
+                int inputBits = c.getDeviceClass() & 0x00c0;
+                if (inputBits == 0x0080) return TYPE_MOUSE;
+                if (inputBits == 0x0040) return TYPE_KEYBOARD;
+                return TYPE_INPUT;
+            }
+        } catch (Throwable ignore) {}
+        return TYPE_UNKNOWN;
+    }
+
+    private static boolean containsAny(String value, String... needles) {
+        for (String needle : needles) if (value.contains(needle)) return true;
+        return false;
+    }
+
+    private static String profileForDevice(BluetoothDevice device) {
+        return profileForType(deviceType(device));
+    }
+
+    private static String deviceTransport(BluetoothDevice device) {
+        try {
+            int type = device.getType();
+            if (type == BluetoothDevice.DEVICE_TYPE_CLASSIC) return "classic";
+            if (type == BluetoothDevice.DEVICE_TYPE_LE) return "ble";
+            if (type == BluetoothDevice.DEVICE_TYPE_DUAL) return "dual";
+        } catch (Throwable ignore) {}
+        return "unknown";
+    }
+
+    private static String profileForType(String type) {
+        if (TYPE_AUDIO.equals(type)) return PROFILE_A2DP;
+        if (TYPE_MOUSE.equals(type) || TYPE_KEYBOARD.equals(type)
+                || TYPE_GAMEPAD.equals(type) || TYPE_REMOTE.equals(type)
+                || TYPE_INPUT.equals(type)) return PROFILE_HID;
+        return "";
+    }
+
+    private static String publicProfile(String profile) {
+        if (PROFILE_A2DP.equals(profile)) return "A2DP";
+        if (PROFILE_HID.equals(profile)) return "HID";
+        return "";
+    }
+
+    private static String deviceTypeLabel(BluetoothDevice device) {
+        String type = deviceType(device);
+        if (TYPE_AUDIO.equals(type)) return "音频设备";
+        if (TYPE_MOUSE.equals(type)) return "鼠标";
+        if (TYPE_KEYBOARD.equals(type)) return "键盘";
+        if (TYPE_GAMEPAD.equals(type)) return "手柄";
+        if (TYPE_REMOTE.equals(type)) return "遥控器";
+        if (TYPE_INPUT.equals(type)) return "输入设备";
+        return "设备";
     }
 
     private static String safeName(BluetoothDevice device) {

@@ -114,11 +114,27 @@ Manifest 已设置 `android:persistent="true"`。当前 APK 同时写入：
 
 ```text
 /system/priv-app/MotouRemote.apk
-SHA-256 fa0c35325f05b659197dcffa6a7a32f82b7eff76f399e080450faa37a80d56c0
+SHA-256 bd56edcbfd51abc1dd88609d251c2bb7d13ca8ac6af8380fd48019dfb1a9285c
 ```
 
 `tools/install_motou_remote_system.sh` 只写入哈希匹配的 APK，不自动重启；
 `tools/rollback_motou_remote_system.sh` 只删除同一哈希的系统 APK，不卸载 `/data` 中当前应用。
+
+## HTTP 接口自描述
+
+`GET /health` 是端口 9999 的完整机器可读接口目录。`schemaVersion=2` 当前列出 25 个
+主路径，并为每个接口返回：
+
+- 兼容旧客户端的 `method`、`path`、`params`、`desc`；
+- 结构化 `methods`、`aliases`、请求/响应类型、执行器、是否修改状态和具体操作；
+- 顶层监听地址、鉴权方式、root transport 与 HTTP 无鉴权警告。
+
+目录与 `RemoteHttpServer.route()` 一一对应，包含旧兼容探针 `/adb` 和三个 HTML 别名。
+蓝牙条目会明确说明音频设备使用 A2DP，鼠标、键盘、手柄和遥控器使用 HID。
+
+```text
+curl http://192.168.1.46:9999/health
+```
 
 ## HTTP 暴露边界
 

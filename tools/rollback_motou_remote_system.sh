@@ -5,7 +5,7 @@
 
 TARGET=/system/priv-app/MotouRemote.apk
 LOG=/data/local/tmp/motou-remote-system.rollback.log
-APK_SHA256=fa0c35325f05b659197dcffa6a7a32f82b7eff76f399e080450faa37a80d56c0
+APK_SHA256=bd56edcbfd51abc1dd88609d251c2bb7d13ca8ac6af8380fd48019dfb1a9285c
 
 exec >"$LOG" 2>&1
 say() { echo "$(date '+%Y-%m-%d %H:%M:%S') $*"; }

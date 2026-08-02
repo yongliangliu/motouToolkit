@@ -63,6 +63,12 @@ public final class SystemCommandMain {
             } else if ("bt-disconnect".equals(action)) {
                 boolean a2dp = profileCall(2, "Bluetooth_A2DP", device, null);
                 out("disconnect " + mac + " A2DP=" + a2dp);
+            } else if ("bt-hid-connect".equals(action)) {
+                boolean hid = setPreferredAndConnect(device, "Bluetooth_HID", true);
+                out("connect " + mac + " HID=" + hid);
+            } else if ("bt-hid-disconnect".equals(action)) {
+                boolean hid = profileCall(2, "Bluetooth_HID", device, null);
+                out("disconnect " + mac + " HID=" + hid);
             } else {
                 err("rejected action " + action);
             }
